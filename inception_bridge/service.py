@@ -13,10 +13,10 @@ import hashlib
 import logging
 from dataclasses import dataclass, field
 
-from . import cdli_conll, convert
+from . import atf_skeleton, cdli_conll, convert
 from .aero import AeroClient
 from .cdli_api import (ArtifactNotFound, CdliClient, NoAnnotation,
-                       languages_of, normalize_p)
+                       NoInscription, languages_of, normalize_p)
 from .config import BridgeConfig
 from .ledger import ImportRecord, Ledger, utcnow
 from .transport import TransportError
@@ -130,19 +130,34 @@ class BridgeService:
                 f"{canonical} has no language routed to an INCEpTION "
                 "project")
 
+        source_kind = "annotation"
         try:
             source = self.cdli.cdli_conll(numeric)
         except ArtifactNotFound:
             return Result.error(404, "artifact_not_found",
                                 f"{canonical} does not exist")
         except NoAnnotation:
-            return Result.error(
-                409, "no_annotation",
-                f"{canonical} has no CDLI-CoNLL annotation to start "
-                "from (pre-annotate it first)")
+            # Transliterated but never tokenised: build the skeleton
+            # from ATF so annotation can start from the word list.
+            try:
+                atf = self.cdli.atf(numeric)
+            except (NoInscription, ArtifactNotFound):
+                return Result.error(
+                    409, "no_inscription",
+                    f"{canonical} has no transliteration; there is "
+                    "nothing to annotate yet")
+            source = None
+            source_kind = "atf-skeleton"
 
         try:
-            document = cdli_conll.parse(source, source=canonical)
+            if source is None:
+                document = atf_skeleton.skeleton_from_atf(
+                    atf, canonical, source=canonical)
+                source = cdli_conll.serialize(document)
+                log.info("built ATF skeleton for %s (%s tokens)",
+                         canonical, len(document.tokens))
+            else:
+                document = cdli_conll.parse(source, source=canonical)
             conllu = convert.to_conllu(document)
         except cdli_conll.ConversionError as err:
             log.error("conversion failed for %s:\n%s", canonical, err)
@@ -179,13 +194,14 @@ class BridgeService:
             source_checksum=hashlib.sha256(
                 source.encode("utf-8")).hexdigest(),
             cdli_user=cdli_user, inception_user=inception_user,
-            imported_at=utcnow()))
+            imported_at=utcnow(), source_kind=source_kind))
 
         return Result(201 if status == "imported" else 200, {
             "status": status,
             "p_number": canonical,
             "project": project_name,
             "language": matched[0] if matched else None,
+            "source": source_kind,
             "document_id": str(doc["id"]),
             "deep_link": self.aero.deep_link(project, doc["id"])})
 

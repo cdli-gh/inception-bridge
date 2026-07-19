@@ -71,9 +71,15 @@ class FakeCdli:
     def __init__(self):
         self.languages: dict[int, list[dict]] = {}
         self.conll: dict[int, str] = {}
+        self.atf: dict[int, str] = {}
         for path in DATA.glob("*.conll"):
             numeric = int(path.stem.lstrip("P"))
             self.conll[numeric] = path.read_text(encoding="utf-8")
+            self.languages[numeric] = [{"language": "Sumerian",
+                                       "inline_code": "sux"}]
+        for path in (DATA / "atf").glob("*.atf"):
+            numeric = int(path.stem.lstrip("P"))
+            self.atf[numeric] = path.read_text(encoding="utf-8")
             self.languages[numeric] = [{"language": "Sumerian",
                                        "inline_code": "sux"}]
 
@@ -93,4 +99,8 @@ class FakeCdli:
             if numeric not in self.conll:
                 return 406, b""
             return 200, self.conll[numeric].encode("utf-8")
+        if accept == "text/x-c-atf":
+            if numeric not in self.atf:
+                return 406, b""
+            return 200, self.atf[numeric].encode("utf-8")
         return 406, b""

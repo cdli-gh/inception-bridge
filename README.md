@@ -4,9 +4,12 @@ Bridge between CDLI and INCEpTION: texts in (CDLI-CoNLL -> CoNLL-U,
 imported via the remote API) and annotations out (CoNLL-U export ->
 CDLI-CoNLL -> submission queue).
 
-Current state: the conversion layer (Phase 1 of `docs/PLAN.md`) and the
-import-path service (Phase 2) are implemented in `inception_bridge/`;
-the CDLI-side button (Phase 3) and the export path (Phase 4) come next.
+Current state: the conversion layer (Phase 1 of `docs/PLAN.md`), the
+import-path service (Phase 2) and the CDLI-side button (Phase 3, in the
+CakePHP app) are implemented; the export path (Phase 4) comes next.
+Texts without a stored annotation are tokenised from ATF into a
+skeleton on import, so annotation can start from a bare
+transliteration.
 
 - `docs/CONVENTIONS.md` - the normative format contract (read first)
 - `docs/PLAN.md` - phased development plan, with amendments
@@ -31,10 +34,11 @@ python3 -m inception_bridge.server config.json
 
 Endpoints: `POST /annotate` with `{"p_number": "P100065", "user":
 "cdli-username"}` returns `{"status": "imported"|"existing",
-"deep_link": ...}` or a machine-readable error (`unknown_user`,
-`no_annotation`, `unsupported_language`, `conversion_failed` with a
-per-line report, ...); `GET /texts/P100065` for ledger status;
-`GET /health`. All but /health require the `X-Api-Key` header.
+"source": "annotation"|"atf-skeleton", "deep_link": ...}` or a
+machine-readable error (`unknown_user`, `no_inscription`,
+`unsupported_language`, `conversion_failed` with a per-line report,
+...); `GET /texts/P100065` for ledger status; `GET /health`. All but
+/health require the `X-Api-Key` header.
 
 ## Conversion usage
 

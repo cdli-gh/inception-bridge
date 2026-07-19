@@ -53,6 +53,16 @@ canonical serialisation, which is idempotent:
    are (re)generated; other comment lines are preserved verbatim;
 4. file ends with exactly one newline.
 
+## ATF skeletons (texts without a stored annotation)
+
+When an artifact has ATF but no CDLI-CoNLL, the bridge tokenises the
+ATF into a skeleton: word IDs by the atf2conll-convertor rules
+(surfaces o/r/t/b/l/ri, `@surface X`/`@face X` as X, `@seal N` as sN,
+`@envelope` prefixes e, `@column N` adds colN, line labels keep
+primes), FORM cleaned of `# [ ] < > ! ?`, `($ ... $)` spans dropped,
+every other column `_`. The skeleton is recorded in the ledger as
+`source_kind = atf-skeleton` and round-trips like any other document.
+
 ## Fail-loudly rules
 
 Input is rejected with a full per-line report (never silently degraded)

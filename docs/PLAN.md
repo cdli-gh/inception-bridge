@@ -41,6 +41,12 @@ boundaries.
    fail-loudly fixtures in `tests/data/invalid/`. Growing the corpus to
    10-15 texts (Akkadian, bilinguals, lexical) from the data repo is
    still owed and should happen before the pilot.
+7. Texts without a stored annotation are not refused: the bridge falls
+   back to the ATF and builds a skeleton CDLI-CoNLL (FORM column only,
+   everything else "_") using the atf2conll-convertor ID rules, so
+   annotation campaigns can start from bare transliterations. Only
+   artifacts with no inscription at all are refused
+   (`no_inscription`), and the CDLI-side button is hidden for those.
 
 ## Phase 0: Foundations and conventions (2-3 days) - DONE except instance config
 
@@ -117,11 +123,24 @@ python3 -m inception_bridge.server config.json`
 Exit: curl the endpoint, land in an open INCEpTION editor on the right
 text as a freshly added member.
 
-## Phase 3: CDLI-side button (2-3 days)
+## Phase 3: CDLI-side button (2-3 days) - CODE DONE
 
-"Annotate in INCEpTION" on the artifact page for logged-in users; error
-states for unknown user, unsupported language, bridge down; optionally
-"already in project X" from the ledger.
+- [x] "Annotate in INCEpTION" button on the artifact page
+      (templates/Artifacts/view.php): logged-in users only, hidden when
+      the bridge is unconfigured or the artifact has neither ATF nor
+      annotation; CSRF-protected POST.
+- [x] POST /artifacts/{id}/annotate (ArtifactsController::annotate):
+      calls the bridge via src/Service/InceptionBridge.php (API key
+      server-side only, browsers never reach the bridge), redirects to
+      the INCEpTION deep link on success, returns to the artifact page
+      with a flash message per error code (unknown user with account
+      instructions, unsupported language, conversion problems, bridge
+      down).
+- [x] Config: InceptionBridge block in config/app.php from
+      INCEPTION_BRIDGE_URL / INCEPTION_BRIDGE_API_KEY (dev/.env).
+- [ ] Optional: "already in project X" state from GET /texts/{p}
+      instead of the button label (deferred; the bridge answers
+      "existing" with the same deep link, which covers the flow).
 
 Exit: a listed annotator goes from artifact page to annotating in under
 10 seconds.

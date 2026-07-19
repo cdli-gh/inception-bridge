@@ -103,12 +103,23 @@ class AnnotateFlowTests(unittest.TestCase):
         self.assertEqual(result.http_status, 400)
         self.assertEqual(result.payload["code"], "bad_p_number")
 
-    def test_no_annotation(self):
-        numeric = next(iter(self.cdli.languages))
+    def test_atf_fallback_builds_skeleton(self):
+        result = self.service.annotate("P209904", "epp")
+        self.assertEqual(result.http_status, 201, result.payload)
+        self.assertEqual(result.payload["source"], "atf-skeleton")
+        record = self.service.ledger.find("P209904")
+        self.assertEqual(record.source_kind, "atf-skeleton")
+        payload = self.inception.imported_payloads[-1]
+        self.assertIn(b"CdliId=o.6.4", payload)
+        self.assertIn(b"in-pa3", payload)
+
+    def test_no_inscription_at_all(self):
+        numeric = next(iter(self.cdli.conll))
         del self.cdli.conll[numeric]
+        self.cdli.atf.pop(numeric, None)
         result = self.service.annotate(f"P{numeric}", "epp")
         self.assertEqual(result.http_status, 409)
-        self.assertEqual(result.payload["code"], "no_annotation")
+        self.assertEqual(result.payload["code"], "no_inscription")
 
     def test_unsupported_language(self):
         numeric = next(iter(self.cdli.languages))

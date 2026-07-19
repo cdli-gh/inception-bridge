@@ -25,7 +25,11 @@ class ArtifactNotFound(Exception):
 
 
 class NoAnnotation(Exception):
-    pass
+    """The artifact has no stored CDLI-CoNLL annotation."""
+
+
+class NoInscription(Exception):
+    """The artifact has no ATF transliteration either."""
 
 
 def normalize_p(value: str | int) -> tuple[str, int]:
@@ -70,6 +74,19 @@ class CdliClient:
         if status != 200:
             raise TransportError(
                 f"CDLI cdli-conll for {numeric_id} returned {status}")
+        return payload.decode("utf-8")
+
+    def atf(self, numeric_id: int) -> str:
+        status, payload = self._get(
+            f"/artifacts/{numeric_id}", "text/x-c-atf")
+        if status == 404:
+            raise ArtifactNotFound(f"artifact {numeric_id} not found")
+        if status == 406 or (status == 200 and not payload.strip()):
+            raise NoInscription(
+                f"artifact {numeric_id} has no transliteration")
+        if status != 200:
+            raise TransportError(
+                f"CDLI atf for {numeric_id} returned {status}")
         return payload.decode("utf-8")
 
 
