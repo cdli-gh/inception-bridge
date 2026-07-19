@@ -47,11 +47,12 @@ boundaries.
 - [x] Conventions document: `docs/CONVENTIONS.md`.
 - [x] Identity mapping table format: decided in Phase 2 config
       (CDLI username -> INCEpTION username table read by the bridge).
-- [ ] INCEpTION instance: enable remote API + webhooks, service account
-      with remote-API role, confirm deep-link format. (The docker-compose
-      inception service exists on this branch; needs the
-      `remote-api.enabled=true` / webhook properties added to
-      `dev/data/inception/settings.properties` when Phase 2 starts.)
+- [x] `remote-api.enabled=true` in both settings.properties (dev and
+      gea). Still manual: create the `bridge-service` account with
+      ROLE_REMOTE in the admin UI; webhooks are a Phase 4 property.
+- [ ] Confirm the deep-link URL format against the running instance
+      (bridge default `{url}/p/{project_id}/annotate/{document_id}` is
+      config-overridable via `deep_link_template`).
 - [ ] Create the two default projects (Sumerian, Akkadian) with layers,
       tagsets, guideline links.
 
@@ -77,21 +78,41 @@ CoNLL-U file annotates correctly.
 
 Exit: round-trip tests green; conversion report format in place.
 
-## Phase 2: Bridge service, import path (1 week)
+## Phase 2: Bridge service, import path (1 week) - CODE DONE
 
-Stateless service; config: INCEpTION URL, service credentials, project
-routing table (language -> project), identity mapping table.
+Stateless service (stdlib-only Python, same package as Phase 1);
+config: `config.example.json` + `users.example.tsv` (identity mapping),
+secrets via environment variables.
 
-`POST /annotate` (P-number, CDLI username):
-- resolve INCEpTION username; unknown -> friendly "no account yet";
-- route by artifact language from CDLI metadata; bilingual/lexical rule:
-  default project + log;
-- ensure ANNOTATOR membership via AERO;
-- duplicate check: P-number already in project -> skip import;
-- else pull CDLI-CoNLL from the CDLI API, convert, import via AERO;
-  record P-number, source revision/checksum, user, timestamp in the
-  ledger (small persistent table the export path and conll-merge use);
-- return the document deep link.
+- [x] `POST /annotate` (P-number, CDLI username), implementing:
+      unknown user -> friendly 404 `unknown_user`; language routing
+      from artifact JSON (`routing` table on language name /
+      protocol_code / inline_code, bilinguals resolved by
+      `language_priority` + log); ANNOTATOR grant via AERO; duplicate
+      check against ledger and against the project's documents (adopts
+      documents the ledger lost); CDLI-CoNLL pulled via Accept
+      `text/x-cdli-conll`, converted (Phase 1), imported via AERO;
+      ledger row with sha256 source checksum; deep link returned.
+      Distinct error codes: `bad_p_number`, `unknown_user`,
+      `artifact_not_found`, `no_annotation` (409, text not
+      pre-annotated), `unsupported_language`, `conversion_failed`
+      (with per-line report), `backend_error`.
+- [x] `GET /texts/{p}` ledger status (for the Phase 3 button),
+      `GET /health`; API key on everything but /health via `X-Api-Key`
+      (key held by the CDLI framework, env-injected).
+- [x] Ledger: sqlite `imports` table, UNIQUE(p_number, project),
+      upsert on re-import.
+- [x] Tests (21 new): full flow, dedupe, adoption, every error code,
+      routing rules, ledger/config loading, plus real-HTTP end-to-end
+      against the stdlib server with fake AERO/CDLI transports.
+- [ ] Verify AERO permissions endpoint shape and deep-link format
+      against the pinned INCEpTION version (integration pass on the
+      dev docker instance; both are isolated behind AeroClient and
+      config).
+- [ ] Deploy unit (compose service or systemd) for the bridge.
+
+Run: `BRIDGE_API_KEY=... INCEPTION_BRIDGE_PASSWORD=... \
+python3 -m inception_bridge.server config.json`
 
 Exit: curl the endpoint, land in an open INCEpTION editor on the right
 text as a freshly added member.

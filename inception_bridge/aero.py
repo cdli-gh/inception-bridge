@@ -1,0 +1,126 @@
+"""Client for INCEpTION's remote API (AERO, /api/aero/v1).
+
+Endpoint shapes follow the AERO spec as implemented by INCEpTION
+(responses wrap the payload in {"messages": [...], "body": ...}).
+The permissions call is the one most likely to vary between INCEpTION
+versions; the pilot pins the instance version and the integration tests
+in tests/integration/ (run manually against staging) are the authority.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+from typing import Callable
+
+from .transport import TransportError, multipart, urllib_transport
+
+log = logging.getLogger("bridge.aero")
+
+Transport = Callable[[str, str, dict, bytes | None], tuple[int, bytes]]
+
+
+class AeroClient:
+    def __init__(self, base_url: str, username: str, password: str,
+                 deep_link_template: str =
+                 "{url}/p/{project_id}/annotate/{document_id}",
+                 transport: Transport = urllib_transport):
+        self.base_url = base_url.rstrip("/")
+        self.api_base = self.base_url + "/api/aero/v1"
+        self.deep_link_template = deep_link_template
+        self.transport = transport
+        token = base64.b64encode(
+            f"{username}:{password}".encode("utf-8")).decode("ascii")
+        self.auth_header = f"Basic {token}"
+
+    def _request(self, method: str, path: str,
+                 body: bytes | None = None,
+                 content_type: str | None = None,
+                 ok: tuple[int, ...] = (200, 201)) -> dict | list | None:
+        headers = {"Authorization": self.auth_header,
+                   "Accept": "application/json"}
+        if content_type:
+            headers["Content-Type"] = content_type
+        url = self.api_base + path
+        status, payload = self.transport(method, url, headers, body)
+        if status not in ok:
+            raise TransportError(
+                f"INCEpTION {method} {path} returned {status}: "
+                f"{payload[:500]!r}")
+        if not payload:
+            return None
+        envelope = json.loads(payload.decode("utf-8"))
+        return envelope.get("body") if isinstance(envelope, dict) else envelope
+
+    # -- projects ----------------------------------------------------
+
+    def list_projects(self) -> list[dict]:
+        return self._request("GET", "/projects") or []
+
+    def find_project(self, name_or_slug: str) -> dict | None:
+        """Match a routing-table value against project slug, name or id."""
+        wanted = name_or_slug.lower()
+        for project in self.list_projects():
+            candidates = {str(project.get("id", "")).lower(),
+                          str(project.get("name", "")).lower(),
+                          str(project.get("slug", "")).lower()}
+            if wanted in candidates:
+                return project
+        return None
+
+    # -- documents ---------------------------------------------------
+
+    def list_documents(self, project_id) -> list[dict]:
+        return self._request(
+            "GET", f"/projects/{project_id}/documents") or []
+
+    def find_document(self, project_id, name: str) -> dict | None:
+        for document in self.list_documents(project_id):
+            if document.get("name") == name:
+                return document
+        return None
+
+    def import_document(self, project_id, name: str, content: str,
+                        fmt: str = "conllu") -> dict:
+        body, content_type = multipart(
+            fields={"name": name, "format": fmt},
+            files={"content": (name, content.encode("utf-8"))})
+        result = self._request(
+            "POST", f"/projects/{project_id}/documents",
+            body=body, content_type=content_type)
+        if not isinstance(result, dict) or "id" not in result:
+            raise TransportError(
+                f"unexpected import response for {name!r}: {result!r}")
+        return result
+
+    # -- permissions -------------------------------------------------
+
+    def list_permissions(self, project_id) -> list[dict]:
+        return self._request(
+            "GET", f"/projects/{project_id}/permissions") or []
+
+    def ensure_annotator(self, project_id, username: str) -> None:
+        """Grant ANNOTATOR to username if not already present."""
+        for entry in self.list_permissions(project_id):
+            subject = entry.get("user") or entry.get("subject")
+            roles = entry.get("permissions") or entry.get("roles") or []
+            if subject == username and any(
+                    str(r).upper().endswith("ANNOTATOR") for r in roles):
+                return
+        self._request(
+            "POST",
+            f"/projects/{project_id}/permissions/{username}"
+            "?roles=ANNOTATOR",
+            body=b"", ok=(200, 201, 204))
+        log.info("granted ANNOTATOR on project %s to %s",
+                 project_id, username)
+
+    # -- links -------------------------------------------------------
+
+    def deep_link(self, project: dict, document_id) -> str:
+        return self.deep_link_template.format(
+            url=self.base_url,
+            project=project.get("slug") or project.get("id"),
+            project_id=project.get("id"),
+            document_id=document_id)

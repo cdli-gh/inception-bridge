@@ -1,0 +1,4 @@
+# Identity mapping: CDLI username -> INCEpTION username, tab-separated.
+# Retired once CDLI is an OIDC provider and INCEpTION auto-provisions.
+# cdli_username	inception_username
+epp	epp

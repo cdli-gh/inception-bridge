@@ -1,0 +1,23 @@
+{
+  "inception": {
+    "url": "http://localhost:8091",
+    "username": "bridge-service",
+    "password_env": "INCEPTION_BRIDGE_PASSWORD",
+    "deep_link_template": "{url}/p/{project_id}/annotate/{document_id}"
+  },
+  "cdli": {
+    "url": "http://localhost:2354"
+  },
+  "routing": {
+    "sumerian": "linguistic annotation Sumerian",
+    "sux": "linguistic annotation Sumerian",
+    "akkadian": "linguistic annotation Akkadian",
+    "akk": "linguistic annotation Akkadian"
+  },
+  "language_priority": ["sumerian", "akkadian"],
+  "users_file": "users.tsv",
+  "ledger_file": "ledger.sqlite",
+  "api_key_env": "BRIDGE_API_KEY",
+  "document_format": "conllu",
+  "listen": {"host": "127.0.0.1", "port": 8095}
+}

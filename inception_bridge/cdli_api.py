@@ -1,0 +1,80 @@
+"""Client for the CDLI framework API.
+
+Uses the framework's content negotiation on /artifacts/{id}:
+Accept: text/x-cdli-conll for the annotation, application/json for
+metadata (which includes the languages association used for routing).
+A text without annotation has no cdli-conll representation; that comes
+back as NoAnnotation, never as an empty import.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Callable
+
+from .transport import TransportError, urllib_transport
+
+Transport = Callable[[str, str, dict, bytes | None], tuple[int, bytes]]
+
+_P_NUMBER = re.compile(r"^P?(\d{1,7})$", re.IGNORECASE)
+
+
+class ArtifactNotFound(Exception):
+    pass
+
+
+class NoAnnotation(Exception):
+    pass
+
+
+def normalize_p(value: str | int) -> tuple[str, int]:
+    """Return (canonical "Pnnnnnn", numeric id) or raise ValueError."""
+    match = _P_NUMBER.match(str(value).strip())
+    if not match:
+        raise ValueError(f"not a P-number: {value!r}")
+    numeric = int(match.group(1))
+    if numeric == 0:
+        raise ValueError(f"not a P-number: {value!r}")
+    return f"P{numeric:06d}", numeric
+
+
+class CdliClient:
+    def __init__(self, base_url: str,
+                 transport: Transport = urllib_transport):
+        self.base_url = base_url.rstrip("/")
+        self.transport = transport
+
+    def _get(self, path: str, accept: str) -> tuple[int, bytes]:
+        return self.transport(
+            "GET", self.base_url + path, {"Accept": accept}, None)
+
+    def metadata(self, numeric_id: int) -> dict:
+        status, payload = self._get(
+            f"/artifacts/{numeric_id}", "application/json")
+        if status == 404:
+            raise ArtifactNotFound(f"artifact {numeric_id} not found")
+        if status != 200:
+            raise TransportError(
+                f"CDLI metadata for {numeric_id} returned {status}")
+        return json.loads(payload.decode("utf-8"))
+
+    def cdli_conll(self, numeric_id: int) -> str:
+        status, payload = self._get(
+            f"/artifacts/{numeric_id}", "text/x-cdli-conll")
+        if status == 404:
+            raise ArtifactNotFound(f"artifact {numeric_id} not found")
+        if status == 406 or (status == 200 and not payload.strip()):
+            raise NoAnnotation(
+                f"artifact {numeric_id} has no CDLI-CoNLL annotation")
+        if status != 200:
+            raise TransportError(
+                f"CDLI cdli-conll for {numeric_id} returned {status}")
+        return payload.decode("utf-8")
+
+
+def languages_of(metadata: dict) -> list[dict]:
+    """Language entries from artifact JSON, tolerant of shape drift."""
+    artifact = metadata.get("artifact", metadata)
+    languages = artifact.get("languages") or []
+    return [lang for lang in languages if isinstance(lang, dict)]

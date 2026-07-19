@@ -4,17 +4,39 @@ Bridge between CDLI and INCEpTION: texts in (CDLI-CoNLL -> CoNLL-U,
 imported via the remote API) and annotations out (CoNLL-U export ->
 CDLI-CoNLL -> submission queue).
 
-Current state: the conversion layer (Phase 1 of `docs/PLAN.md`) is
-implemented in `inception_bridge/`; the bridge service itself (import
-and export endpoints) comes next.
+Current state: the conversion layer (Phase 1 of `docs/PLAN.md`) and the
+import-path service (Phase 2) are implemented in `inception_bridge/`;
+the CDLI-side button (Phase 3) and the export path (Phase 4) come next.
 
 - `docs/CONVENTIONS.md` - the normative format contract (read first)
 - `docs/PLAN.md` - phased development plan, with amendments
-- `inception_bridge/` - stdlib-only Python package (>= 3.10)
-- `tests/` - unit and golden round-trip tests; `tests/data/invalid/`
-  holds real corrupt files that must be rejected with a report
+- `inception_bridge/` - stdlib-only Python package (>= 3.10):
+  conversion (`cdli_conll`, `convert`, `projection`) and the service
+  (`service`, `server`, `aero`, `cdli_api`, `ledger`, `config`)
+- `config.example.json`, `users.example.tsv` - bridge configuration;
+  secrets come from the environment, never the file
+- `tests/` - unit, golden round-trip, and real-HTTP end-to-end tests
+  with fake AERO/CDLI backends; `tests/data/invalid/` holds real
+  corrupt files that must be rejected with a report
 
-## Usage
+## Running the bridge
+
+```sh
+cp config.example.json config.json   # edit: URLs, routing, users file
+cp users.example.tsv users.tsv
+export INCEPTION_BRIDGE_PASSWORD=... # AERO service account
+export BRIDGE_API_KEY=...            # shared with the CDLI framework
+python3 -m inception_bridge.server config.json
+```
+
+Endpoints: `POST /annotate` with `{"p_number": "P100065", "user":
+"cdli-username"}` returns `{"status": "imported"|"existing",
+"deep_link": ...}` or a machine-readable error (`unknown_user`,
+`no_annotation`, `unsupported_language`, `conversion_failed` with a
+per-line report, ...); `GET /texts/P100065` for ledger status;
+`GET /health`. All but /health require the `X-Api-Key` header.
+
+## Conversion usage
 
 ```sh
 # convert for INCEpTION import
