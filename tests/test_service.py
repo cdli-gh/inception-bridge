@@ -93,6 +93,17 @@ class AnnotateFlowTests(unittest.TestCase):
         self.assertEqual(result.http_status, 404)
         self.assertEqual(result.payload["code"], "unknown_user")
 
+    def test_explicit_inception_user_wins_over_mapping(self):
+        # framework passes the users-table value; no tsv entry needed
+        result = self.service.annotate("P100065", "stranger",
+                                       inception_user="db-linked")
+        self.assertEqual(result.http_status, 201, result.payload)
+        self.assertEqual(self.inception.permissions[1][0]["user"],
+                         "db-linked")
+        record = self.service.ledger.find("P100065")
+        self.assertEqual(record.cdli_user, "stranger")
+        self.assertEqual(record.inception_user, "db-linked")
+
     def test_unknown_artifact(self):
         result = self.service.annotate("P999999", "epp")
         self.assertEqual(result.http_status, 404)

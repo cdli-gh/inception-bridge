@@ -138,6 +138,15 @@ text as a freshly added member.
       down).
 - [x] Config: InceptionBridge block in config/app.php from
       INCEPTION_BRIDGE_URL / INCEPTION_BRIDGE_API_KEY (dev/.env).
+- [x] Identity mapping moved into the database: `inception_username`
+      column on users (config/schema/inception_username.sql, unique,
+      NULL = not linked), edited in Admin > Users > Edit and shown on
+      the admin user view. The annotate flow reads it fresh from the
+      users table and sends it to the bridge as `inception_user`;
+      users without a link get the flash message before the bridge is
+      even called. The bridge accepts the explicit value and keeps
+      users.tsv only as an optional fallback (file may be absent);
+      with OIDC later, both disappear.
 - [ ] Optional: "already in project X" state from GET /texts/{p}
       instead of the button label (deferred; the bridge answers
       "existing" with the same deep link, which covers the flow).

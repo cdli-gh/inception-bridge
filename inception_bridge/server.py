@@ -137,8 +137,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 400, "bad_request",
                 'expected JSON body {"p_number": ..., "user": ...}'))
             return
-        self._send(self.service.annotate(str(data["p_number"]),
-                                         str(data["user"])))
+        inception_user = data.get("inception_user")
+        self._send(self.service.annotate(
+            str(data["p_number"]), str(data["user"]),
+            str(inception_user) if inception_user else None))
 
     def log_message(self, fmt: str, *args) -> None:
         log.info("%s " + fmt, self.address_string(), *args)

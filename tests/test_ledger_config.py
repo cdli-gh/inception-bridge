@@ -85,6 +85,10 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_users(path)
 
+    def test_missing_users_file_is_empty_mapping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(load_users(Path(tmp) / "nope.tsv"), {})
+
 
 if __name__ == "__main__":
     unittest.main()

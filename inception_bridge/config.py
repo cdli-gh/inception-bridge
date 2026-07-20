@@ -41,7 +41,14 @@ class BridgeConfig:
 
 def load_users(path: Path) -> dict[str, str]:
     """Identity mapping table: `cdli_username<TAB>inception_username`,
-    one per line, # comments and blank lines ignored."""
+    one per line, # comments and blank lines ignored.
+
+    Since the CDLI users table gained inception_username (set in
+    Admin > Users and passed along by the framework), this file is an
+    optional fallback for direct callers and export attribution; a
+    missing file just means an empty mapping."""
+    if not path.exists():
+        return {}
     users: dict[str, str] = {}
     for line_no, raw in enumerate(
             path.read_text(encoding="utf-8").splitlines(), start=1):

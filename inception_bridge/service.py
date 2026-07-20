@@ -92,19 +92,25 @@ class BridgeService:
 
     # -- the flow ----------------------------------------------------
 
-    def annotate(self, p_number: str, cdli_user: str) -> Result:
+    def annotate(self, p_number: str, cdli_user: str,
+                 inception_user: str | None = None) -> Result:
         try:
             canonical, numeric = normalize_p(p_number)
         except ValueError:
             return Result.error(400, "bad_p_number",
                                 f"{p_number!r} is not a P-number")
 
-        inception_user = self.config.users.get(cdli_user)
+        # The caller (CDLI framework) resolves the INCEpTION account
+        # from the users table; the users file remains as a fallback
+        # for direct callers and for export-time attribution.
+        inception_user = inception_user or self.config.users.get(
+            cdli_user)
         if not inception_user:
             return Result.error(
                 404, "unknown_user",
-                f"CDLI user {cdli_user!r} has no INCEpTION account yet; "
-                "ask the annotation team to add one")
+                f"CDLI user {cdli_user!r} has no INCEpTION account "
+                "linked; an administrator can set it under "
+                "Admin > Users")
 
         try:
             return self._annotate(canonical, numeric,
