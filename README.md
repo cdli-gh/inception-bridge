@@ -4,10 +4,11 @@ Bridge between CDLI and INCEpTION: texts in (CDLI-CoNLL -> CoNLL-U,
 imported via the remote API) and annotations out (CoNLL-U export ->
 CDLI-CoNLL -> submission queue).
 
-Current state: the conversion layer (Phase 1 of `docs/PLAN.md`), the
-import-path service (Phase 2) and the CDLI-side button (Phase 3, in the
-CakePHP app) are implemented; the export path (Phase 4) comes next.
-Texts without a stored annotation are tokenised from ATF into a
+Current state: all four development phases of `docs/PLAN.md` are
+implemented: conversion layer (Phase 1), import-path service (Phase 2),
+CDLI-side button (Phase 3, in the CakePHP app) and export path
+(Phase 4: webhook, reconciliation, submission). Next is Phase 5, the
+pilot. Texts without a stored annotation are tokenised from ATF into a
 skeleton on import, so annotation can start from a bare
 transliteration.
 
@@ -37,8 +38,17 @@ Endpoints: `POST /annotate` with `{"p_number": "P100065", "user":
 "source": "annotation"|"atf-skeleton", "deep_link": ...}` or a
 machine-readable error (`unknown_user`, `no_inscription`,
 `unsupported_language`, `conversion_failed` with a per-line report,
-...); `GET /texts/P100065` for ledger status; `GET /health`. All but
-/health require the `X-Api-Key` header.
+...); `GET /texts/P100065` for ledger status; `POST /webhook` for
+INCEpTION DOCUMENT_STATE notifications (auth also via `?token=`);
+`GET /submissions?status=parked` for export monitoring; `GET /health`.
+All but /health require the `X-Api-Key` header.
+
+The export path triggers on CURATION_FINISHED (configurable per
+project), exports via AERO, converts back, reconciles against the
+current CDLI source (conflicts are parked with a report, never
+auto-submitted) and delivers through a submitter: a queue directory by
+default, or GitHub pull requests with `"submission": {"kind":
+"github"}`.
 
 ## Conversion usage
 

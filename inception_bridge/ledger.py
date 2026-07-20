@@ -22,7 +22,31 @@ CREATE TABLE IF NOT EXISTS imports (
     source_kind TEXT NOT NULL DEFAULT 'annotation',
     UNIQUE (p_number, project)
 );
+
+CREATE TABLE IF NOT EXISTS submissions (
+    id INTEGER PRIMARY KEY,
+    event_key TEXT NOT NULL UNIQUE,
+    p_number TEXT NOT NULL,
+    project TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    status TEXT NOT NULL,          -- 'submitted' or 'parked'
+    reference TEXT NOT NULL,       -- MR URL / queue path, '' when parked
+    detail TEXT NOT NULL,          -- JSON: provenance or conflict report
+    created_at TEXT NOT NULL
+);
 """
+
+
+@dataclass(frozen=True)
+class SubmissionRecord:
+    event_key: str
+    p_number: str
+    project: str
+    document_id: str
+    status: str
+    reference: str
+    detail: str
+    created_at: str
 
 
 @dataclass(frozen=True)
@@ -81,6 +105,45 @@ class Ledger:
             rows = conn.execute(
                 "SELECT * FROM imports ORDER BY imported_at").fetchall()
         return [self._to_record(r) for r in rows]
+
+    # -- submissions (export path) -----------------------------------
+
+    def record_submission(self, rec: SubmissionRecord) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO submissions (event_key, p_number, project,"
+                " document_id, status, reference, detail, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (rec.event_key, rec.p_number, rec.project,
+                 rec.document_id, rec.status, rec.reference,
+                 rec.detail, rec.created_at))
+
+    def find_submission(self, event_key: str) -> SubmissionRecord | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM submissions WHERE event_key = ?",
+                (event_key,)).fetchone()
+        return self._to_submission(row) if row else None
+
+    def list_submissions(self, status: str | None = None
+                         ) -> list[SubmissionRecord]:
+        query = "SELECT * FROM submissions"
+        params: tuple = ()
+        if status:
+            query += " WHERE status = ?"
+            params = (status,)
+        with self._connect() as conn:
+            rows = conn.execute(
+                query + " ORDER BY created_at", params).fetchall()
+        return [self._to_submission(r) for r in rows]
+
+    @staticmethod
+    def _to_submission(row: sqlite3.Row) -> SubmissionRecord:
+        return SubmissionRecord(
+            event_key=row["event_key"], p_number=row["p_number"],
+            project=row["project"], document_id=row["document_id"],
+            status=row["status"], reference=row["reference"],
+            detail=row["detail"], created_at=row["created_at"])
 
     @staticmethod
     def _to_record(row: sqlite3.Row) -> ImportRecord:

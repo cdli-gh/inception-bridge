@@ -37,6 +37,24 @@ class Result:
                        "message": message, **extra})
 
 
+def fetch_source(cdli: CdliClient, canonical: str,
+                 numeric: int) -> tuple[str, str]:
+    """Current canonical CDLI-CoNLL for a text, as (text, source_kind).
+
+    Prefers the stored annotation; falls back to an ATF skeleton.
+    Raises ArtifactNotFound / NoInscription / ConversionError.
+    Used by the import path and by export-time reconciliation, so both
+    sides agree on what "the source" is.
+    """
+    try:
+        return cdli.cdli_conll(numeric), "annotation"
+    except NoAnnotation:
+        atf = cdli.atf(numeric)
+        document = atf_skeleton.skeleton_from_atf(
+            atf, canonical, source=canonical)
+        return cdli_conll.serialize(document), "atf-skeleton"
+
+
 class BridgeService:
     def __init__(self, config: BridgeConfig, aero: AeroClient,
                  cdli: CdliClient, ledger: Ledger):
@@ -130,34 +148,30 @@ class BridgeService:
                 f"{canonical} has no language routed to an INCEpTION "
                 "project")
 
-        source_kind = "annotation"
         try:
-            source = self.cdli.cdli_conll(numeric)
+            source, source_kind = fetch_source(self.cdli, canonical,
+                                               numeric)
         except ArtifactNotFound:
             return Result.error(404, "artifact_not_found",
                                 f"{canonical} does not exist")
-        except NoAnnotation:
-            # Transliterated but never tokenised: build the skeleton
-            # from ATF so annotation can start from the word list.
-            try:
-                atf = self.cdli.atf(numeric)
-            except (NoInscription, ArtifactNotFound):
-                return Result.error(
-                    409, "no_inscription",
-                    f"{canonical} has no transliteration; there is "
-                    "nothing to annotate yet")
-            source = None
-            source_kind = "atf-skeleton"
+        except NoInscription:
+            return Result.error(
+                409, "no_inscription",
+                f"{canonical} has no transliteration; there is "
+                "nothing to annotate yet")
+        except cdli_conll.ConversionError as err:
+            log.error("skeleton failed for %s:\n%s", canonical, err)
+            return Result.error(
+                422, "conversion_failed",
+                f"the transliteration of {canonical} could not be "
+                "tokenised; it needs fixing first",
+                report=[f"line {i.line_no}: {i.message}"
+                        for i in err.issues])
+        if source_kind == "atf-skeleton":
+            log.info("built ATF skeleton for %s", canonical)
 
         try:
-            if source is None:
-                document = atf_skeleton.skeleton_from_atf(
-                    atf, canonical, source=canonical)
-                source = cdli_conll.serialize(document)
-                log.info("built ATF skeleton for %s (%s tokens)",
-                         canonical, len(document.tokens))
-            else:
-                document = cdli_conll.parse(source, source=canonical)
+            document = cdli_conll.parse(source, source=canonical)
             conllu = convert.to_conllu(document)
         except cdli_conll.ConversionError as err:
             log.error("conversion failed for %s:\n%s", canonical, err)

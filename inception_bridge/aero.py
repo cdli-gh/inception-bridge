@@ -94,6 +94,39 @@ class AeroClient:
                 f"unexpected import response for {name!r}: {result!r}")
         return result
 
+    def _request_raw(self, method: str, path: str) -> bytes:
+        headers = {"Authorization": self.auth_header}
+        status, payload = self.transport(
+            method, self.api_base + path, headers, None)
+        if status != 200:
+            raise TransportError(
+                f"INCEpTION {method} {path} returned {status}: "
+                f"{payload[:500]!r}")
+        return payload
+
+    def export_curation(self, project_id, document_id,
+                        fmt: str = "conllu") -> str:
+        """The curated document as CoNLL-U text."""
+        return self._request_raw(
+            "GET",
+            f"/projects/{project_id}/documents/{document_id}/curation"
+            f"?format={fmt}").decode("utf-8")
+
+    def export_annotation(self, project_id, document_id, username: str,
+                          fmt: str = "conllu") -> str:
+        """One annotator's document as CoNLL-U text."""
+        return self._request_raw(
+            "GET",
+            f"/projects/{project_id}/documents/{document_id}"
+            f"/annotations/{username}?format={fmt}").decode("utf-8")
+
+    def list_annotations(self, project_id, document_id) -> list[dict]:
+        """Per-annotator states for a document (for provenance)."""
+        return self._request(
+            "GET",
+            f"/projects/{project_id}/documents/{document_id}"
+            "/annotations") or []
+
     # -- permissions -------------------------------------------------
 
     def list_permissions(self, project_id) -> list[dict]:

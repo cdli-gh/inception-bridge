@@ -29,6 +29,13 @@ class BridgeConfig:
     listen_host: str = "127.0.0.1"
     listen_port: int = 8095
     document_format: str = "conllu"
+    # export path (Phase 4)
+    webhook_token: str | None = None
+    webhook_triggers: dict[str, list[str]] = field(
+        default_factory=lambda: {"default": ["CURATION_FINISHED"]})
+    submission: dict = field(
+        default_factory=lambda: {"kind": "directory",
+                                 "directory": "submissions"})
     extra: dict = field(default_factory=dict)
 
 
@@ -69,6 +76,22 @@ def load_config(path: str | Path) -> BridgeConfig:
         if api_key is None:
             raise ValueError(f"bridge API key expected in ${api_key_env}")
 
+    webhook_token = None
+    webhook_token_env = data.get("webhook_token_env")
+    if webhook_token_env:
+        webhook_token = os.environ.get(webhook_token_env) or None
+        if webhook_token is None:
+            raise ValueError(
+                f"webhook token expected in ${webhook_token_env}")
+
+    submission = data.get("submission",
+                          {"kind": "directory",
+                           "directory": "submissions"})
+    if submission.get("kind") == "directory":
+        submission = dict(submission)
+        submission["directory"] = str(
+            base / submission.get("directory", "submissions"))
+
     listen = data.get("listen", {})
     return BridgeConfig(
         inception_url=inception["url"].rstrip("/"),
@@ -87,5 +110,31 @@ def load_config(path: str | Path) -> BridgeConfig:
         listen_host=listen.get("host", "127.0.0.1"),
         listen_port=int(listen.get("port", 8095)),
         document_format=data.get("document_format", "conllu"),
+        webhook_token=webhook_token,
+        webhook_triggers=data.get(
+            "webhook_triggers", {"default": ["CURATION_FINISHED"]}),
+        submission=submission,
         extra=data,
     )
+
+
+def build_submitter(config: BridgeConfig):
+    """Submitter instance from the config's submission block."""
+    from .submitter import DirectorySubmitter, GitHubSubmitter
+
+    kind = config.submission.get("kind", "directory")
+    if kind == "directory":
+        return DirectorySubmitter(config.submission["directory"])
+    if kind == "github":
+        github = config.submission.get("github", {})
+        token_env = github.get("token_env", "BRIDGE_GITHUB_TOKEN")
+        token = os.environ.get(token_env, "")
+        if not token:
+            raise ValueError(f"GitHub token expected in ${token_env}")
+        return GitHubSubmitter(
+            repo=github["repo"], token=token,
+            base_branch=github.get("base_branch", "master"),
+            path_template=github.get("path_template",
+                                     "conll/{p_number}.conll"),
+            api_url=github.get("api_url", "https://api.github.com"))
+    raise ValueError(f"unknown submission kind {kind!r}")

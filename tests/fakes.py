@@ -33,12 +33,36 @@ class FakeInception:
         self.next_document_id = 100
         self.imported_payloads: list[bytes] = []
         self.calls: list[str] = []
+        # per-document CoNLL-U as INCEpTION would export it; seeded
+        # with the imported content, tests overwrite to simulate work
+        self.curated: dict[int, bytes] = {}
+        self.annotations: dict[int, bytes] = {}
+        self.annotators: dict[int, list[dict]] = {}
 
     def __call__(self, method, url, headers, body):
         self.calls.append(f"{method} {url}")
         path = url.split("/api/aero/v1", 1)[1].split("?", 1)[0]
         if method == "GET" and path == "/projects":
             return 200, aero_envelope(self.projects)
+        match = re.fullmatch(
+            r"/projects/\d+/documents/(\d+)/curation", path)
+        if match and method == "GET":
+            did = int(match.group(1))
+            if did not in self.curated:
+                return 404, b"no curation"
+            return 200, self.curated[did]
+        match = re.fullmatch(
+            r"/projects/\d+/documents/(\d+)/annotations", path)
+        if match and method == "GET":
+            return 200, aero_envelope(
+                self.annotators.get(int(match.group(1)), []))
+        match = re.fullmatch(
+            r"/projects/\d+/documents/(\d+)/annotations/([^/]+)", path)
+        if match and method == "GET":
+            did = int(match.group(1))
+            if did not in self.annotations:
+                return 404, b"no annotation"
+            return 200, self.annotations[did]
         match = re.fullmatch(r"/projects/(\d+)/documents", path)
         if match:
             pid = int(match.group(1))
@@ -48,10 +72,14 @@ class FakeInception:
                 self.imported_payloads.append(body)
                 name = re.search(
                     rb'name="name"\r\n\r\n(.+?)\r\n', body).group(1)
+                content = re.search(
+                    rb'name="content".*?\r\n\r\n(.*?)\r\n--', body,
+                    re.DOTALL).group(1)
                 doc = {"id": self.next_document_id,
                        "name": name.decode("utf-8"), "state": "NEW"}
                 self.next_document_id += 1
                 self.documents[pid].append(doc)
+                self.curated[doc["id"]] = content
                 return 201, aero_envelope(doc)
         match = re.fullmatch(r"/projects/(\d+)/permissions", path)
         if match and method == "GET":
@@ -62,6 +90,32 @@ class FakeInception:
             entry = {"user": user, "roles": ["ANNOTATOR"]}
             self.permissions[pid].append(entry)
             return 201, aero_envelope([entry])
+        return 404, b"{}"
+
+
+class FakeGitHub:
+    """Records the GitHub REST calls a submission makes."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, str, dict | None]] = []
+        self.base_sha = "abc123"
+
+    def __call__(self, method, url, headers, body):
+        path = url.split("api.github.test", 1)[1]
+        data = json.loads(body.decode("utf-8")) if body else None
+        self.calls.append((method, path, data))
+        if method == "GET" and "/git/ref/heads/" in path:
+            return 200, json.dumps(
+                {"object": {"sha": self.base_sha}}).encode("utf-8")
+        if method == "GET" and "/contents/" in path:
+            return 404, b"{}"
+        if method == "POST" and path.endswith("/git/refs"):
+            return 201, b"{}"
+        if method == "PUT" and "/contents/" in path:
+            return 201, b"{}"
+        if method == "POST" and path.endswith("/pulls"):
+            return 201, json.dumps(
+                {"html_url": "https://github.test/pr/7"}).encode("utf-8")
         return 404, b"{}"
 
 

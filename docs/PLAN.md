@@ -145,23 +145,56 @@ text as a freshly added member.
 Exit: a listed annotator goes from artifact page to annotating in under
 10 seconds.
 
-## Phase 4: Bridge service, export path (1-1.5 weeks)
+## Phase 4: Bridge service, export path (1-1.5 weeks) - CODE DONE
 
-- Webhook receiver for document state changes; act on CURATION_FINISHED
-  (per-project option: ANNOTATION_FINISHED).
-- Export via AERO as CoNLL-U, convert back (from_conllu), attach
-  provenance (annotators, curator, project, import revision).
-- Reconcile with conll-merge against current ATF; conflicts parked with
-  a report, never auto-submitted.
-- Submission: MR against the data repo via bot account, CDLI usernames
-  in trailers, link back to the INCEpTION project. (Swappable for the
-  ingest API later behind the same interface.)
-- Idempotency: submissions keyed on document + curation timestamp.
-- Queue-side flag for texts with pending submissions or active
-  campaigns.
+- [x] POST /webhook receiver for DOCUMENT_STATE notifications
+      (export_service.py). Auth: X-Api-Key or `?token=` (INCEpTION's
+      hook config carries a URL but no custom headers; token from
+      BRIDGE_WEBHOOK_TOKEN). Trigger states configurable per project
+      via `webhook_triggers`: default CURATION_FINISHED;
+      ANNOTATION_FINISHED exports that annotator's document for
+      per-annotator campaigns.
+- [x] Export via the AERO curation/annotation endpoints, convert back
+      with from_conllu (keyed on CdliId), provenance attached:
+      annotators with CDLI usernames via the reverse identity map,
+      import revision/checksum/source kind, curation event.
+- [x] Reconciliation against the current CDLI source (same
+      annotation-or-ATF-skeleton logic as import): checksum unchanged
+      is clean; changed with identical tokenisation (word IDs + forms)
+      submits flagged `source_drift`; changed tokenisation parks as
+      `source_conflict` with a positional report; broken exports park
+      as `export_conversion_failed`. Parked items are never
+      auto-submitted. (Deviation from the original plan: this is a
+      checksum + tokenisation comparison in the bridge, not the Java
+      conll-merge tool; submissions land as reviewable diffs anyway,
+      and conll-merge can replace `_reconcile` later if token-level
+      merging of diverged sources is ever wanted.)
+- [x] Submission behind one interface (submitter.py):
+      DirectorySubmitter (default: per-submission dir with .conll +
+      provenance.json, credential-free) and GitHubSubmitter (branch,
+      commit, pull request on the data repo via REST; bot token from
+      BRIDGE_GITHUB_TOKEN; attribution in the PR body). Repo, branch
+      and path are config; the future ingest API is one more adapter.
+- [x] Idempotency: event key hashes project, document, state and
+      timestamp; duplicate deliveries answer `duplicate` and cannot
+      double-submit. Submissions table in the ledger records
+      submitted/parked rows with detail JSON.
+- [x] GET /submissions (`?status=parked`) for monitoring and as the
+      data source for the queue-side reviewer flag (CDLI review UI
+      integration is Phase 5 material).
+- [x] Tests (13 new): clean flow, curator edits flowing through,
+      duplicate deliveries, second curation round, ignored states,
+      unknown documents, conflict parked, SEGM-only drift submitted
+      with flag, broken export parked, per-annotator export, GitHub
+      call sequence, webhook auth over real HTTP.
+- [ ] Enable the webhook lines in the deployed settings.properties
+      (committed files carry commented templates; the token must not
+      be committed).
+- [ ] Confirm the AERO curation-export endpoint shape against the
+      pinned INCEpTION version (same caveat as the Phase 2 items).
 
-Exit: finishing curation produces a reviewable MR with clean diff and
-correct attribution, no manual steps.
+Exit: finishing curation produces a reviewable submission with clean
+diff and correct attribution, no manual steps.
 
 ## Phase 5: Pilot and hardening (1-2 weeks elapsed)
 

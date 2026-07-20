@@ -5,8 +5,11 @@ import json
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
+from inception_bridge.export_service import ExportService
 from inception_bridge.server import make_server
+from inception_bridge.submitter import DirectorySubmitter
 
 from test_service import make_service
 
@@ -18,7 +21,14 @@ class ServerTests(unittest.TestCase):
         cls.service, cls.inception, cls.cdli = make_service(cls.tmp.name)
         cls.service.config.listen_port = 0  # ephemeral
         cls.service.config.api_key = "sesame"
-        cls.server = make_server(cls.service.config, cls.service)
+        cls.service.config.webhook_token = "hook-token"
+        cls.exports = ExportService(
+            config=cls.service.config, aero=cls.service.aero,
+            cdli=cls.service.cdli, ledger=cls.service.ledger,
+            submitter=DirectorySubmitter(
+                Path(cls.tmp.name) / "submissions"))
+        cls.server = make_server(cls.service.config, cls.service,
+                                 cls.exports)
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(
             target=cls.server.serve_forever, daemon=True)
@@ -75,6 +85,36 @@ class ServerTests(unittest.TestCase):
     def test_unknown_endpoint(self):
         status, payload = self.request("GET", "/nope")
         self.assertEqual(status, 404)
+
+    def test_webhook_with_token_param(self):
+        status, payload = self.request(
+            "POST", "/annotate",
+            {"p_number": "P116238", "user": "epp"})
+        self.assertEqual(status, 201, payload)
+        document_id = int(payload["document_id"])
+        status, payload = self.request(
+            "POST", "/webhook?token=hook-token",
+            {"documentState": "CURATION_FINISHED",
+             "documentName": "P116238.conllu",
+             "projectId": 1, "documentId": document_id,
+             "timestamp": "42",
+             "projectName": "linguistic annotation Sumerian"},
+            api_key=None)
+        self.assertEqual(status, 201, payload)
+        self.assertEqual(payload["status"], "submitted")
+        status, payload = self.request(
+            "GET", "/submissions?status=submitted")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(s["p_number"] == "P116238"
+                            for s in payload["submissions"]))
+
+    def test_webhook_bad_token_rejected(self):
+        status, payload = self.request(
+            "POST", "/webhook?token=wrong",
+            {"documentState": "CURATION_FINISHED",
+             "documentName": "P116238.conllu"},
+            api_key=None)
+        self.assertEqual(status, 401)
 
 
 if __name__ == "__main__":

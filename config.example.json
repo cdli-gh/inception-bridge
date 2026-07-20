@@ -19,5 +19,20 @@
   "ledger_file": "ledger.sqlite",
   "api_key_env": "BRIDGE_API_KEY",
   "document_format": "conllu",
-  "listen": {"host": "127.0.0.1", "port": 8095}
+  "listen": {"host": "127.0.0.1", "port": 8095},
+
+  "webhook_token_env": "BRIDGE_WEBHOOK_TOKEN",
+  "webhook_triggers": {
+    "default": ["CURATION_FINISHED"]
+  },
+  "submission": {
+    "kind": "directory",
+    "directory": "submissions",
+    "github": {
+      "repo": "cdli-gh/data",
+      "base_branch": "master",
+      "path_template": "conll/{p_number}.conll",
+      "token_env": "BRIDGE_GITHUB_TOKEN"
+    }
+  }
 }
