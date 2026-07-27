@@ -61,7 +61,14 @@ class CdliClient:
         if status != 200:
             raise TransportError(
                 f"CDLI metadata for {numeric_id} returned {status}")
-        return json.loads(payload.decode("utf-8"))
+        data = json.loads(payload.decode("utf-8"))
+        # The framework serializes a single artifact as a one-element
+        # array; unwrap it so callers always get the artifact object.
+        if isinstance(data, list):
+            if not data:
+                raise ArtifactNotFound(f"artifact {numeric_id} not found")
+            data = data[0]
+        return data
 
     def cdli_conll(self, numeric_id: int) -> str:
         status, payload = self._get(
