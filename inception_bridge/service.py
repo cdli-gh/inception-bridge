@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 from . import atf_skeleton, cdli_conll, convert
 from .aero import AeroClient
 from .cdli_api import (ArtifactNotFound, CdliClient, NoAnnotation,
-                       NoInscription, languages_of, normalize_p)
+                       NoInscription, atf_language, languages_of,
+                       normalize_p)
 from .config import BridgeConfig
 from .ledger import ImportRecord, Ledger, utcnow
 from .transport import TransportError
@@ -148,6 +149,19 @@ class BridgeService:
                                 f"{canonical} does not exist")
 
         project_name, matched = self.route(metadata)
+        if project_name is None:
+            # no catalogue languages row; the ATF protocol line rules
+            try:
+                code = atf_language(self.cdli.atf(numeric))
+            except (ArtifactNotFound, NoInscription, TransportError):
+                code = None
+            if code:
+                # full code, then primary subtag (akk-x-oldbab -> akk)
+                for key in dict.fromkeys([code, code.split("-")[0]]):
+                    if key in self.config.routing:
+                        project_name = self.config.routing[key]
+                        matched = [key]
+                        break
         if project_name is None:
             return Result.error(
                 422, "unsupported_language",

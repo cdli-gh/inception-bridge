@@ -97,8 +97,20 @@ class CdliClient:
         return payload.decode("utf-8")
 
 
+def atf_language(atf: str) -> str | None:
+    """First "#atf: lang" code, lowercased; None when absent."""
+    match = re.search(r"^#atf:\s*lang\s+(\S+)", atf, re.MULTILINE)
+    return match.group(1).strip().lower() if match else None
+
+
 def languages_of(metadata: dict) -> list[dict]:
-    """Language entries from artifact JSON, tolerant of shape drift."""
+    """Language entries from artifact JSON; unwraps nested join rows."""
     artifact = metadata.get("artifact", metadata)
     languages = artifact.get("languages") or []
-    return [lang for lang in languages if isinstance(lang, dict)]
+    entries = []
+    for lang in languages:
+        if not isinstance(lang, dict):
+            continue
+        inner = lang.get("language")
+        entries.append(inner if isinstance(inner, dict) else lang)
+    return entries

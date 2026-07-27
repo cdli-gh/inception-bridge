@@ -3,7 +3,7 @@
     "url": "http://inception:8080",
     "username": "inception-bridge",
     "password_env": "INCEPTION_BRIDGE_PASSWORD",
-    "deep_link_template": "http://localhost:8091/p/{project_id}/annotate/{document_id}"
+    "deep_link_template": "http://inception.cdli.local/p/{project_id}/annotate/{document_id}"
   },
   "cdli": {
     "url": "http://nginx:8080"
