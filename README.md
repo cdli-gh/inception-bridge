@@ -23,6 +23,12 @@ transliteration.
   with fake AERO/CDLI backends; `tests/data/invalid/` holds real
   corrupt files that must be rejected with a report
 
+The CDLI framework consumes this repository as a submodule at
+`app/tools/inception-bridge` and runs it as a compose service; the
+deployment configuration (routing table, project slugs, deep-link host)
+lives there, not here. Tests need no dependencies: `python3 -m unittest
+discover -s tests`.
+
 ## Running the bridge
 
 ```sh

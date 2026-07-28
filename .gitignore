@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+
+# Runtime state of a running bridge
+config.json
+ledger.sqlite
+bridge.log
+submissions/
