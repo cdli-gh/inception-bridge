@@ -80,8 +80,11 @@ class ExportService:
                                 "reason": "not a bridge document"})
 
         imports_of_the_text = self.ledger.imports_of(canonical)
-        if project_name:
-            record = self.ledger.find(canonical, project_name)
+        project_id_of_the_webhook = str(payload.get("projectId", ""))
+        if project_id_of_the_webhook or project_name:
+            record = self._import_into_the_project_of_the_webhook(
+                imports_of_the_text, project_id_of_the_webhook,
+                project_name)
         elif len(imports_of_the_text) > 1:
             log.warning("webhook for %s names no project and the text "
                         "is in %s projects; ignored", canonical,
@@ -243,6 +246,33 @@ class ExportService:
                             "reference": reference})
 
     # -- helpers -----------------------------------------------------
+
+    def _import_into_the_project_of_the_webhook(
+            self, imports_of_the_text, project_id_of_the_webhook: str,
+            project_name_of_the_webhook: str):
+        """The import record whose project is the one the webhook
+        speaks of. The ledger knows a project by its routing value, the
+        webhook by its ID and one of its names, so both are resolved
+        through INCEpTION's own list of projects."""
+        for record in imports_of_the_text:
+            if project_name_of_the_webhook \
+                    and record.project == project_name_of_the_webhook:
+                return record
+        for record in imports_of_the_text:
+            try:
+                project = self.aero.find_project(record.project)
+            except TransportError:
+                project = None
+            if project is None:
+                continue
+            if project_id_of_the_webhook \
+                    and str(project.get("id")) == project_id_of_the_webhook:
+                return record
+            if project_name_of_the_webhook \
+                    and project_name_of_the_webhook.lower() \
+                    in self.aero.names_of_the_project(project):
+                return record
+        return None
 
     def _copies_taken_at_import(self, record):
         """(base, as sent) Documents of the ledger record, or

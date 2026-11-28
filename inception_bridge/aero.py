@@ -59,15 +59,20 @@ class AeroClient:
         return self._request("GET", "/projects") or []
 
     def find_project(self, name_or_slug: str) -> dict | None:
-        """Match a routing-table value against project slug, name or id."""
+        """Match a routing-table value against project slug, name,
+        title or id. INCEpTION 42.2 lists the slug under "name" and the
+        name people see under "title"."""
         wanted = name_or_slug.lower()
         for project in self.list_projects():
-            candidates = {str(project.get("id", "")).lower(),
-                          str(project.get("name", "")).lower(),
-                          str(project.get("slug", "")).lower()}
-            if wanted in candidates:
+            if wanted in self.names_of_the_project(project):
                 return project
         return None
+
+    @staticmethod
+    def names_of_the_project(project: dict) -> set[str]:
+        return {str(project.get(key, "")).lower()
+                for key in ("id", "name", "slug", "title")
+                if project.get(key) not in (None, "")}
 
     # -- documents ---------------------------------------------------
 

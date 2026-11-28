@@ -294,11 +294,32 @@ class MergeWithTheSiteTests(ExportFlowFixture, unittest.TestCase):
             self.service.ledger.find("P100065").document_id, "999")
         self.submitted(self.exports.handle_webhook(self.payload()))
 
-        payload_without_a_project = self.payload(timestamp="2000")
+        payload_with_the_project_id_alone = self.payload(timestamp="2000")
+        del payload_with_the_project_id_alone["projectName"]
+        self.submitted(self.exports.handle_webhook(
+            payload_with_the_project_id_alone))
+
+        payload_without_a_project = self.payload(timestamp="3000")
         del payload_without_a_project["projectName"]
+        del payload_without_a_project["projectId"]
         result = self.exports.handle_webhook(payload_without_a_project)
         self.assertEqual(result.payload["status"], "ignored")
         self.assertIn("several", result.payload["reason"])
+
+    def test_webhook_naming_the_project_another_way_finds_the_import(self):
+        self.inception.projects[0]["title"] = "Sumerian for people"
+        payload = self.payload()
+        payload["projectName"] = "Sumerian for people"
+        del payload["projectId"]
+        self.submitted(self.exports.handle_webhook(payload))
+
+    def test_webhook_of_a_project_without_the_text_is_ignored(self):
+        payload = self.payload()
+        payload["projectId"] = 2
+        payload["projectName"] = "linguistic annotation Akkadian"
+        result = self.exports.handle_webhook(payload)
+        self.assertEqual(result.payload["status"], "ignored")
+        self.assertEqual(result.payload["reason"], "no import record")
 
     def test_import_recorded_without_a_copy_is_reconciled_as_before(self):
         with sqlite3.connect(self.service.config.ledger_file) as ledger:

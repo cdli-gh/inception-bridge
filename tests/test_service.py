@@ -127,6 +127,15 @@ class AnnotateFlowTests(unittest.TestCase):
             call.startswith("POST") and "/permissions/" in call
             for call in self.inception.calls))
 
+    def test_project_routed_by_the_name_people_see(self):
+        # INCEpTION 42.2: the slug under "name", the name under "title"
+        self.inception.projects[0] = {
+            "id": 1, "name": "la-sux", "slug": "la-sux",
+            "title": "linguistic annotation Sumerian"}
+        result = self.service.annotate("P100065", "epp")
+        self.assertEqual(result.payload["status"], "imported",
+                         result.payload)
+
     def test_identity_sent_by_the_site_is_remembered(self):
         self.service.annotate("P100065", "someone",
                               inception_user="someone-in-inception")
