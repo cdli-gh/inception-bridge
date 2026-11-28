@@ -22,7 +22,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import cdli_conll, formats, segm
+from . import cdli_conll, formats, project_template, segm
 from .cdli_conll import ConversionError
 
 
@@ -79,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command",
                         choices=("check", "to-conllu", "to-tsv",
                                  "from-conllu", "from-tsv",
-                                 "roundtrip"))
+                                 "roundtrip", "project-archive"))
     parser.add_argument("file", type=Path, nargs="+")
     parser.add_argument("-o", "--output", type=Path)
     parser.add_argument("-t", "--text-id",
@@ -95,6 +95,18 @@ def main(argv: list[str] | None = None) -> int:
     if len(args.file) != 1:
         parser.error("exactly one file expected for this command")
     path = args.file[0]
+
+    if args.command == "project-archive":
+        if args.output is None:
+            parser.error("project-archive needs -o with the zip to write")
+        project_managers = \
+            project_template.project_managers_of_the_environment()
+        args.output.write_bytes(
+            project_template.project_archive(path, project_managers))
+        print(f"{args.output}: project archive with "
+              f"{len(project_managers)} manager(s) from "
+              f"${project_template.ENVIRONMENT_VARIABLE_OF_THE_PROJECT_MANAGERS}")
+        return 0
 
     text = path.read_text(encoding="utf-8")
     source = str(path)
