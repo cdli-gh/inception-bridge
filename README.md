@@ -56,11 +56,15 @@ INCEpTION DOCUMENT_STATE notifications (auth also via `?token=`);
 All but /health require the `X-Api-Key` header.
 
 The export path triggers on CURATION_FINISHED (configurable per
-project), exports via AERO, converts back, reconciles against the
-current CDLI source (conflicts are parked with a report, never
-auto-submitted) and delivers through a submitter: a queue directory by
-default, or GitHub pull requests with `"submission": {"kind":
-"github"}`.
+project), exports via AERO, converts back, and merges field by field
+with the text as it is on CDLI now, against the copy the ledger took
+at import. A change made on one side only is kept; two different
+changes of one field are a conflict, listed in the provenance for the
+reviewer. A text whose words changed on CDLI and a merged file that
+fails its checks are parked with a report, never auto-submitted
+(docs/CONVENTIONS.md, "Merge with the CDLI text at export"). The result
+goes out through a submitter: a queue directory by default, or GitHub
+pull requests with `"submission": {"kind": "github"}`.
 
 ## Conversion usage
 

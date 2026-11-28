@@ -2,13 +2,20 @@
 
 INCEpTION posts DOCUMENT_STATE changes to POST /webhook. On a
 triggering state (CURATION_FINISHED by default, ANNOTATION_FINISHED
-configurable per project) the curated document is exported via AERO,
-converted back to CDLI-CoNLL, reconciled against the current CDLI
-source, and submitted with provenance. Conflicts and conversion
-failures are parked in the submissions table with a report, never
-auto-submitted. Deliveries are idempotent: the event key hashes
-document, state and timestamp, so duplicate webhooks cannot produce
-duplicate submissions.
+configurable per project) the document is exported via AERO and
+converted back to CDLI-CoNLL. It is then merged field by field with
+the text as it is on CDLI now, against the copy the ledger took at
+import (three_way_merge), the merged file is checked, and the result
+is submitted with provenance. Conflicts between the two sides go to
+the reviewer in the provenance; a text whose words changed on CDLI, a
+conversion failure and a merged file that fails its checks are parked
+in the submissions table with a report, never auto-submitted.
+Deliveries are idempotent: the event key hashes document, state and
+timestamp, so duplicate webhooks cannot produce duplicate submissions.
+
+An import recorded by an older bridge has no copy of the text, only
+its checksum. Such a document is reconciled as before: submitted as
+exported, flagged ``source_drift`` when the CDLI text changed.
 """
 
 from __future__ import annotations
@@ -17,7 +24,7 @@ import hashlib
 import json
 import logging
 
-from . import cdli_conll, formats, segm
+from . import cdli_conll, formats, segm, three_way_merge
 from .aero import AeroClient
 from .cdli_api import (ArtifactNotFound, CdliClient, NoInscription,
                        normalize_p)
@@ -39,7 +46,8 @@ class ExportService:
         self.cdli = cdli
         self.ledger = ledger
         self.submitter = submitter
-        # reverse identity map for attribution
+        # The ledger remembers who asked under which INCEpTION name;
+        # the users file is the fallback for attribution.
         self.cdli_user_of = {v: k for k, v in config.users.items()}
 
     # -- webhook entry point -----------------------------------------
@@ -71,7 +79,20 @@ class ExportService:
             return Result(200, {"status": "ignored",
                                 "reason": "not a bridge document"})
 
-        record = self.ledger.find(canonical)
+        imports_of_the_text = self.ledger.imports_of(canonical)
+        if project_name:
+            record = self.ledger.find(canonical, project_name)
+        elif len(imports_of_the_text) > 1:
+            log.warning("webhook for %s names no project and the text "
+                        "is in %s projects; ignored", canonical,
+                        len(imports_of_the_text))
+            return Result(200, {
+                "status": "ignored",
+                "reason": "the webhook names no project and the text "
+                          "is in several"})
+        else:
+            record = imports_of_the_text[0] \
+                if imports_of_the_text else None
         if record is None:
             log.warning("webhook for %s but no import record; ignored",
                         canonical)
@@ -128,15 +149,21 @@ class ExportService:
         provenance = self._provenance(project, document_id, record,
                                       payload, state)
 
+        base_doc, sent_doc = self._copies_taken_at_import(record)
         try:
             document = formats.parse_export(
                 exported, transport, text_id=canonical,
-                source=canonical)
+                source=canonical,
+                words_as_sent=None if sent_doc is None else [
+                    (token.cdli_id, token.form)
+                    for token in sent_doc.tokens])
         except cdli_conll.ConversionError as err:
             return self._park(event_key, canonical, record, document_id,
                               "export_conversion_failed",
                               [f"line {i.line_no}: {i.message}"
                                for i in err.issues], provenance)
+        if document.reader_notes:
+            provenance["reader_notes"] = list(document.reader_notes)
 
         current, current_doc, fetch_conflicts = self._current_source(
             canonical, numeric)
@@ -144,6 +171,8 @@ class ExportService:
             return self._park(event_key, canonical, record, document_id,
                               "source_conflict", fetch_conflicts,
                               provenance)
+        source_changed_since_import = hashlib.sha256(
+            current.encode("utf-8")).hexdigest() != record.source_checksum
 
         if transport == formats.TSV:
             source_has_arcs = any(t.head != "_"
@@ -161,13 +190,11 @@ class ExportService:
                     provenance)
 
         slot_issues = segm.validate_slots(
-            document, baseline=self._annotation_baseline(current_doc))
+            document, baseline=self._annotation_baseline(
+                current_doc if sent_doc is None else sent_doc))
         if slot_issues:
             report = [issue.message for issue in slot_issues]
-            drifted = hashlib.sha256(
-                current.encode("utf-8")).hexdigest() \
-                != record.source_checksum
-            if drifted:
+            if source_changed_since_import:
                 report.append(
                     "note: the CDLI source changed since import, so "
                     "some mismatches may come from upstream edits "
@@ -176,17 +203,26 @@ class ExportService:
                               "export_conversion_failed", report,
                               provenance)
 
-        # Document-level comments do not travel through INCEpTION;
-        # restore them from the current source of record.
-        if not document.extra_comments and current_doc is not None:
-            document.extra_comments = list(current_doc.extra_comments)
-        candidate = cdli_conll.serialize(document)
-
-        conflicts = self._reconcile(record, document, current,
-                                    current_doc, provenance)
-        if conflicts:
-            return self._park(event_key, canonical, record, document_id,
-                              "source_conflict", conflicts, provenance)
+        if base_doc is None:
+            # Document-level comments do not travel through INCEpTION;
+            # restore them from the current source of record.
+            if not document.extra_comments and current_doc is not None:
+                document.extra_comments = list(
+                    current_doc.extra_comments)
+            candidate = cdli_conll.serialize(document)
+            conflicts = self._reconcile(record, document, current,
+                                        current_doc, provenance)
+            if conflicts:
+                return self._park(event_key, canonical, record,
+                                  document_id, "source_conflict",
+                                  conflicts, provenance)
+        else:
+            parked, candidate = self._merged_with_the_site(
+                event_key, canonical, record, document_id, base_doc,
+                document, current_doc, source_changed_since_import,
+                provenance)
+            if parked is not None:
+                return parked
 
         bundle = SubmissionBundle(
             event_key=event_key, p_number=canonical,
@@ -208,6 +244,101 @@ class ExportService:
 
     # -- helpers -----------------------------------------------------
 
+    def _copies_taken_at_import(self, record):
+        """(base, as sent) Documents of the ledger record, or
+        (None, None) for an import recorded without them."""
+        if record.base_document is None:
+            return None, None
+        try:
+            base_doc = cdli_conll.parse(record.base_document,
+                                        source=record.p_number)
+            sent_doc = cdli_conll.parse(
+                record.preannotated_document or record.base_document,
+                source=record.p_number)
+        except cdli_conll.ConversionError as err:
+            log.error("the ledger copy of %s no longer parses: %s",
+                      record.p_number, err)
+            return None, None
+        return base_doc, sent_doc
+
+    def _merged_with_the_site(self, event_key, canonical, record,
+                              document_id, base_doc, document,
+                              current_doc, source_changed_since_import,
+                              provenance):
+        """(parked Result, None) or (None, the CDLI-CoNLL to submit)."""
+        outcome = three_way_merge.merge(base_doc, document, current_doc)
+        if outcome.words_not_as_sent:
+            return self._park(
+                event_key, canonical, record, document_id,
+                "export_conversion_failed",
+                ["the export does not hold the words that were sent "
+                 "to INCEpTION:"]
+                + [f"  {line}" for line in outcome.words_not_as_sent],
+                provenance), None
+
+        provenance["source_drift"] = source_changed_since_import
+        provenance["base_recorded_late"] = record.base_recorded_late
+        provenance["merge"] = outcome.summary()
+
+        limit = self.config.changed_words_merged_at_most
+        if outcome.words_changed_on_the_site > limit:
+            return self._park(
+                event_key, canonical, record, document_id,
+                "source_conflict",
+                self._report_of_the_changed_words(base_doc, current_doc,
+                                                  outcome, limit),
+                provenance), None
+
+        merged = outcome.document
+        problems = [
+            issue.message for issue in segm.validate_slots(
+                merged, baseline=self._annotation_baseline(current_doc))]
+        problems_already_on_cdli = set(
+            three_way_merge.problems_of_the_tree(current_doc))
+        problems += [
+            problem
+            for problem in three_way_merge.problems_of_the_tree(merged)
+            if problem not in problems_already_on_cdli]
+        if problems:
+            return self._park(
+                event_key, canonical, record, document_id,
+                "merged_annotation_fails_checks",
+                ["the annotation merged from INCEpTION and CDLI fails "
+                 "its checks:"] + [f"  {line}" for line in problems],
+                provenance), None
+
+        if outcome.conflicts:
+            log.info("%s: %s conflict(s) between INCEpTION and CDLI "
+                     "listed for the reviewer", canonical,
+                     len(outcome.conflicts))
+        return None, cdli_conll.serialize(merged)
+
+    @staticmethod
+    def _report_of_the_changed_words(base_doc, current_doc, outcome,
+                                     limit) -> list[str]:
+        report = [
+            "the transliteration changed since import: "
+            f"{outcome.words_changed_on_the_site} word(s) added, "
+            "removed or read differently on CDLI, and the bridge "
+            f"merges at most {limit}:"]
+        at_import = [(t.cdli_id, t.form) for t in base_doc.tokens]
+        now = [(t.cdli_id, t.form) for t in current_doc.tokens]
+        for position in range(max(len(at_import), len(now))):
+            before = at_import[position] \
+                if position < len(at_import) else None
+            after = now[position] if position < len(now) else None
+            if before != after:
+                report.append(f"  position {position + 1}: at import "
+                              f"{before}, current {after}")
+            if len(report) > 10:
+                report.append("  ...")
+                break
+        for lost in outcome.lost_work:
+            report.append(f"  work in INCEpTION on {lost.cdli_id} "
+                          f"{lost.form} ({lost.reason}): "
+                          f"{lost.inception_row}")
+        return report
+
     def _provenance(self, project, document_id, record, payload,
                     state) -> dict:
         annotators = []
@@ -220,7 +351,8 @@ class ExportService:
                     continue
                 annotators.append({
                     "inception_user": user,
-                    "cdli_user": self.cdli_user_of.get(user),
+                    "cdli_user": self.ledger.cdli_user_of(user)
+                    or self.cdli_user_of.get(user),
                     "state": entry.get("state"),
                 })
         except TransportError as err:

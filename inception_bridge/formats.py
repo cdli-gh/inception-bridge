@@ -38,8 +38,16 @@ def render(doc: Document, document_format: str) -> str:
 
 
 def parse_export(text: str, document_format: str, text_id: str,
-                 source: str = "<string>") -> Document:
-    """Rebuild a CDLI-CoNLL Document from an INCEpTION export."""
+                 source: str = "<string>",
+                 words_as_sent: list[tuple[str, str]] | None = None
+                 ) -> Document:
+    """Rebuild a CDLI-CoNLL Document from an INCEpTION export.
+
+    ``words_as_sent`` lists the (word ID, form) pairs of the document
+    as INCEpTION received it. With it the TSV reader keeps the identity
+    of a word whose annotation was deleted or whose ID was edited.
+    """
     if check(document_format) == TSV:
-        return webanno_tsv.from_tsv(text, text_id, source=source)
+        return webanno_tsv.from_tsv(text, text_id, source=source,
+                                    words_as_sent=words_as_sent)
     return convert.from_conllu(text, source=source)

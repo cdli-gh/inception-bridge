@@ -1,11 +1,18 @@
 """Import ledger: which texts went into which INCEpTION project, from
-which source revision, requested by whom. The export path (Phase 4) and
-conll-merge reconciliation key off this table.
+which source revision, requested by whom.
+
+One record per text and project. Each record keeps two copies of the
+text, written when the document is imported: the base (the CDLI text as
+fetched, before pre-annotation), which the export merges against, and
+the pre-annotated copy (what INCEpTION received), which the export
+compares with to tell what a person changed.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -20,7 +27,16 @@ CREATE TABLE IF NOT EXISTS imports (
     inception_user TEXT NOT NULL,
     imported_at TEXT NOT NULL,
     source_kind TEXT NOT NULL DEFAULT 'annotation',
+    base_document TEXT,
+    preannotated_document TEXT,
+    base_recorded_late INTEGER NOT NULL DEFAULT 0,
     UNIQUE (p_number, project)
+);
+
+CREATE TABLE IF NOT EXISTS identities (
+    inception_user TEXT PRIMARY KEY,
+    cdli_user TEXT NOT NULL,
+    seen_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS submissions (
@@ -35,6 +51,13 @@ CREATE TABLE IF NOT EXISTS submissions (
     created_at TEXT NOT NULL
 );
 """
+
+
+_COLUMNS_ADDED_TO_IMPORTS = {
+    "base_document": "TEXT",
+    "preannotated_document": "TEXT",
+    "base_recorded_late": "INTEGER NOT NULL DEFAULT 0",
+}
 
 
 @dataclass(frozen=True)
@@ -61,6 +84,11 @@ class ImportRecord:
     # 'annotation' = stored CDLI-CoNLL; 'atf-skeleton' = tokenised from
     # ATF by the bridge because no annotation existed yet
     source_kind: str = "annotation"
+    base_document: str | None = None
+    preannotated_document: str | None = None
+    # True when the record was made for a document INCEpTION already
+    # held: the base is then the CDLI text of that later moment.
+    base_recorded_late: bool = False
 
 
 class Ledger:
@@ -68,43 +96,102 @@ class Ledger:
         self.path = path
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            self._add_the_columns_an_older_ledger_lacks(conn)
 
-    def _connect(self) -> sqlite3.Connection:
+    @staticmethod
+    def _add_the_columns_an_older_ledger_lacks(
+            conn: sqlite3.Connection) -> None:
+        columns_present = {row["name"] for row in conn.execute(
+            "PRAGMA table_info(imports)")}
+        for column, definition in _COLUMNS_ADDED_TO_IMPORTS.items():
+            if column not in columns_present:
+                conn.execute(
+                    f"ALTER TABLE imports ADD COLUMN {column} {definition}")
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def record(self, rec: ImportRecord) -> None:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO imports (p_number, project, document_id,"
                 " source_checksum, cdli_user, inception_user, imported_at,"
-                " source_kind)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                " source_kind, base_document, preannotated_document,"
+                " base_recorded_late)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (p_number, project) DO UPDATE SET"
                 " document_id = excluded.document_id,"
                 " source_checksum = excluded.source_checksum,"
                 " cdli_user = excluded.cdli_user,"
                 " inception_user = excluded.inception_user,"
                 " imported_at = excluded.imported_at,"
-                " source_kind = excluded.source_kind",
+                " source_kind = excluded.source_kind,"
+                " base_document = excluded.base_document,"
+                " preannotated_document = excluded.preannotated_document,"
+                " base_recorded_late = excluded.base_recorded_late",
                 (rec.p_number, rec.project, rec.document_id,
                  rec.source_checksum, rec.cdli_user, rec.inception_user,
-                 rec.imported_at, rec.source_kind))
+                 rec.imported_at, rec.source_kind, rec.base_document,
+                 rec.preannotated_document,
+                 1 if rec.base_recorded_late else 0))
 
-    def find(self, p_number: str) -> ImportRecord | None:
+    def find(self, p_number: str,
+             project: str | None = None) -> ImportRecord | None:
+        """The import of a text in one project; without a project, the
+        latest import of the text in any project."""
+        query = "SELECT * FROM imports WHERE p_number = ?"
+        parameters: tuple = (p_number,)
+        if project is not None:
+            query += " AND project = ?"
+            parameters += (project,)
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT * FROM imports WHERE p_number = ?"
-                " ORDER BY imported_at DESC LIMIT 1",
-                (p_number,)).fetchone()
+                query + " ORDER BY imported_at DESC, id DESC LIMIT 1",
+                parameters).fetchone()
         return self._to_record(row) if row else None
+
+    def imports_of(self, p_number: str) -> list[ImportRecord]:
+        """Every import of a text, one per project, latest first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM imports WHERE p_number = ?"
+                " ORDER BY imported_at DESC, id DESC",
+                (p_number,)).fetchall()
+        return [self._to_record(row) for row in rows]
 
     def all(self) -> list[ImportRecord]:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM imports ORDER BY imported_at").fetchall()
         return [self._to_record(r) for r in rows]
+
+    # -- who is who (for the credits of a submission) ---------------
+
+    def remember_identity(self, cdli_user: str,
+                          inception_user: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO identities (inception_user, cdli_user,"
+                " seen_at) VALUES (?, ?, ?)"
+                " ON CONFLICT (inception_user) DO UPDATE SET"
+                " cdli_user = excluded.cdli_user,"
+                " seen_at = excluded.seen_at",
+                (inception_user, cdli_user, utcnow()))
+
+    def cdli_user_of(self, inception_user: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT cdli_user FROM identities"
+                " WHERE inception_user = ?",
+                (inception_user,)).fetchone()
+        return row["cdli_user"] if row else None
 
     # -- submissions (export path) -----------------------------------
 
@@ -154,7 +241,10 @@ class Ledger:
             cdli_user=row["cdli_user"],
             inception_user=row["inception_user"],
             imported_at=row["imported_at"],
-            source_kind=row["source_kind"])
+            source_kind=row["source_kind"],
+            base_document=row["base_document"],
+            preannotated_document=row["preannotated_document"],
+            base_recorded_late=bool(row["base_recorded_late"]))
 
 
 def utcnow() -> str:

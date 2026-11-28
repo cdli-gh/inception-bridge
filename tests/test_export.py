@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import logging
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,7 +29,7 @@ def webhook_payload(document_id, state="CURATION_FINISHED",
     }
 
 
-class ExportFlowTests(unittest.TestCase):
+class ExportFlowFixture:
     document_format = "conllu"
 
     def setUp(self):
@@ -58,6 +59,7 @@ class ExportFlowTests(unittest.TestCase):
     def set_curated(self, text):
         self.inception.curated[self.document_id] = text.encode("utf-8")
 
+class ExportFlowTests(ExportFlowFixture, unittest.TestCase):
     def test_clean_submission(self):
         result = self.exports.handle_webhook(
             self.payload())
@@ -73,6 +75,18 @@ class ExportFlowTests(unittest.TestCase):
         self.assertFalse(provenance["source_drift"])
         subs = self.service.ledger.list_submissions()
         self.assertEqual([s.status for s in subs], ["submitted"])
+
+    def test_annotator_linked_only_in_the_cdli_users_table_is_credited(self):
+        self.service.annotate("P100065", "second-person",
+                              inception_user="second-in-inception")
+        self.inception.annotators[self.document_id] = [
+            {"user": "second-in-inception", "state": "COMPLETE"}]
+        result = self.exports.handle_webhook(self.payload())
+        provenance = json.loads(
+            (Path(result.payload["reference"]) / "provenance.json")
+            .read_text(encoding="utf-8"))
+        self.assertEqual(provenance["annotators"][0]["cdli_user"],
+                         "second-person")
 
     def test_annotation_changes_flow_through(self):
         # simulate a curator setting XPOS on the first token; the new
@@ -187,20 +201,174 @@ class ExportFlowTests(unittest.TestCase):
         self.assertIn("NU-BYANNOTATOR", conll)
 
 
+class MergeWithTheSiteTests(ExportFlowFixture, unittest.TestCase):
+    """What the export does with a CDLI text that changed while the
+    document was in INCEpTION."""
+
+    def submitted(self, result):
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
+        bundle_dir = Path(result.payload["reference"])
+        return (
+            (bundle_dir / "P100065.conll").read_text(encoding="utf-8"),
+            json.loads((bundle_dir / "provenance.json").read_text(
+                encoding="utf-8")))
+
+    def change_on_the_site(self, old, new):
+        self.assertIn(old, self.cdli.conll[100065])
+        self.cdli.conll[100065] = self.cdli.conll[100065].replace(
+            old, new, 1)
+
+    def test_site_change_and_inception_change_are_both_kept(self):
+        self.set_curated(self.curated_text().replace(
+            "\tNU\t", "\tNU-EDITED\t"))
+        self.change_on_the_site("iti[month]", "itud[month]")
+        conll, provenance = self.submitted(
+            self.exports.handle_webhook(self.payload()))
+        self.assertIn("o.1.1\t1(u)\t1(u)[ten]\tNU-EDITED\t", conll)
+        self.assertIn("o.2.1\titi\titud[month]\tN\t", conll)
+        self.assertTrue(provenance["source_drift"])
+        self.assertEqual(
+            provenance["merge"]["fields_taken_from_the_site"], 1)
+        self.assertEqual(provenance["merge"]["conflicts"], [])
+
+    def test_conflict_carries_the_inception_value_and_is_listed(self):
+        self.set_curated(self.curated_text().replace(
+            "\tNU\t", "\tNU-EDITED\t"))
+        self.change_on_the_site("1(u)[ten]\tNU", "1(u)[ten]\tNUM")
+        conll, provenance = self.submitted(
+            self.exports.handle_webhook(self.payload()))
+        self.assertIn("o.1.1\t1(u)\t1(u)[ten]\tNU-EDITED\t", conll)
+        self.assertEqual(provenance["merge"]["conflicts"], [{
+            "word": "o.1.1", "form": "1(u)",
+            "field": "part_of_speech", "at_import": "NU",
+            "inception": "NU-EDITED", "site": "NUM"}])
+
+    def test_merged_annotation_that_fails_its_checks_is_parked(self):
+        # INCEpTION changes a case; the site drops the morphemes of the
+        # same word: each side is sound, their mixture is not
+        self.set_curated(self.curated_text().replace(
+            "N.GEN.ABS", "N.GEN.ERG"))
+        self.change_on_the_site(
+            "r.1.4\tlugal\tlugal[king][-ak][-ø]\tN.GEN.ABS",
+            "r.1.4\tlugal\tlugal[king]\tN")
+        result = self.exports.handle_webhook(self.payload())
+        self.assertEqual(result.payload["status"], "parked")
+        self.assertEqual(result.payload["code"],
+                         "merged_annotation_fails_checks")
+        self.assertTrue(any("r.1.4" in line and "slot" in line
+                            for line in result.payload["report"]))
+        self.assertFalse(self.outbox.exists())
+
+    def test_word_added_on_the_site_parks_unless_allowed(self):
+        self.change_on_the_site(
+            "o.1.2\tgin2", "o.1.9\tx\t_\t_\t_\t_\t_\no.1.2\tgin2")
+        result = self.exports.handle_webhook(self.payload())
+        self.assertEqual(result.payload["status"], "parked")
+        self.assertEqual(result.payload["code"], "source_conflict")
+
+        self.service.config.changed_words_merged_at_most = 1
+        conll, provenance = self.submitted(
+            self.exports.handle_webhook(self.payload(timestamp="2000")))
+        self.assertIn("o.1.9\tx\t_", conll)
+        self.assertEqual(
+            provenance["merge"]["words_added_on_the_site"], ["o.1.9"])
+
+    def test_second_click_keeps_the_base_of_the_first_import(self):
+        record_before = self.service.ledger.find("P100065")
+        self.change_on_the_site("iti[month]", "itud[month]")
+        result = self.service.annotate("P100065", "epp")
+        self.assertEqual(result.payload["status"], "existing")
+        record_after = self.service.ledger.find("P100065")
+        self.assertEqual(record_after.source_checksum,
+                         record_before.source_checksum)
+        self.assertNotIn("itud[month]", record_after.base_document)
+        self.assertFalse(record_after.base_recorded_late)
+
+    def test_webhook_finds_the_import_of_its_own_project(self):
+        record = self.service.ledger.find("P100065")
+        self.service.ledger.record(dataclasses.replace(
+            record, project="linguistic annotation Akkadian",
+            document_id="999", imported_at="2999-01-01T00:00:00+00:00"))
+        self.assertEqual(
+            self.service.ledger.find("P100065").document_id, "999")
+        self.submitted(self.exports.handle_webhook(self.payload()))
+
+        payload_without_a_project = self.payload(timestamp="2000")
+        del payload_without_a_project["projectName"]
+        result = self.exports.handle_webhook(payload_without_a_project)
+        self.assertEqual(result.payload["status"], "ignored")
+        self.assertIn("several", result.payload["reason"])
+
+    def test_import_recorded_without_a_copy_is_reconciled_as_before(self):
+        with sqlite3.connect(self.service.config.ledger_file) as ledger:
+            ledger.execute("UPDATE imports SET base_document = NULL,"
+                           " preannotated_document = NULL")
+        ledger.close()
+        self.change_on_the_site("1(u)[ten]", "1(u)[10]")
+        conll, provenance = self.submitted(
+            self.exports.handle_webhook(self.payload()))
+        self.assertIn("1(u)[ten]", conll)
+        self.assertTrue(provenance["source_drift"])
+        self.assertNotIn("merge", provenance)
+
+
+class TsvMergeWithTheSiteTests(MergeWithTheSiteTests):
+    document_format = "ctsv3"
+
+
 class TsvExportFlowTests(ExportFlowTests):
     """The whole export flow again, over the TSV transport."""
 
     document_format = "ctsv3"
 
     def test_broken_export_is_parked(self):
-        # blank the cdliId cell of the first token
-        self.set_curated(
-            self.curated_text().replace("\to.1.1\t", "\t_\t"))
+        # the row of the first token loses its last cell
+        rows = self.curated_text().split("\n")
+        first_token_row = next(
+            index for index, row in enumerate(rows)
+            if row.startswith("1-1\t"))
+        rows[first_token_row] = "\t".join(
+            rows[first_token_row].rstrip("\t").split("\t")[:-1])
+        self.set_curated("\n".join(rows))
         result = self.exports.handle_webhook(
             self.payload())
         self.assertEqual(result.payload["status"], "parked")
         self.assertEqual(result.payload["code"],
                          "export_conversion_failed")
+
+    def test_deleted_word_annotation_keeps_the_identity_of_the_word(self):
+        self.set_curated(
+            self.curated_text().replace("\to.1.1\t", "\t_\t"))
+        result = self.exports.handle_webhook(self.payload())
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
+        bundle_dir = Path(result.payload["reference"])
+        conll = (bundle_dir / "P100065.conll").read_text(
+            encoding="utf-8")
+        self.assertIn("o.1.1\t1(u)\t_\t_\t", conll)
+        provenance = json.loads(
+            (bundle_dir / "provenance.json").read_text(encoding="utf-8"))
+        self.assertIn("deleted", provenance["reader_notes"][0])
+        self.assertEqual(
+            {removed["word"] for removed
+             in provenance["merge"]["values_removed_in_inception"]},
+            {"o.1.1"})
+
+    def test_edited_word_id_is_put_back(self):
+        self.set_curated(
+            self.curated_text().replace("\to.1.1\t", "\to.9.9\t"))
+        result = self.exports.handle_webhook(self.payload())
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
+        bundle_dir = Path(result.payload["reference"])
+        conll = (bundle_dir / "P100065.conll").read_text(
+            encoding="utf-8")
+        self.assertIn("o.1.1\t1(u)\t1(u)[ten]\tNU\t", conll)
+        self.assertNotIn("o.9.9", conll)
+        provenance = json.loads(
+            (bundle_dir / "provenance.json").read_text(encoding="utf-8"))
+        self.assertIn("o.9.9", provenance["reader_notes"][0])
 
     def test_document_comments_restored_from_source(self):
         # TSV cannot carry document comments; a comment added on the

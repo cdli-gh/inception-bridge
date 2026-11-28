@@ -181,6 +181,64 @@ class ReaderTests(unittest.TestCase):
             from_tsv(mangle_rows(self.tsv, blank_word), "P100065")
         self.assertIn("CDLI Word", str(ctx.exception))
 
+    def words_as_sent(self):
+        return [(token.cdli_id, token.form) for token in self.doc.tokens]
+
+    @staticmethod
+    def without_the_word_annotation_of(tsv_id):
+        def blank_word(row):
+            cells = row.rstrip("\t").split("\t")
+            if cells[0] == tsv_id:
+                cells[6:13] = ["_"] * 7
+            return "\t".join(cells) + "\t"
+        return blank_word
+
+    def test_deleted_cdli_word_keeps_its_identity_from_the_words_sent(self):
+        returned = from_tsv(
+            mangle_rows(self.tsv,
+                        self.without_the_word_annotation_of("1-1")),
+            "P100065", words_as_sent=self.words_as_sent())
+        first = returned.tokens[0]
+        self.assertEqual(
+            (first.cdli_id, first.form, first.segm, first.xpos,
+             first.misc),
+            ("o.1.1", "1(u)", "_", "_", "_"))
+        self.assertEqual(returned.words_without_annotation, ["o.1.1"])
+        self.assertIn("deleted", returned.reader_notes[0])
+        self.assertEqual(returned.tokens[1].head, "o.1.1")
+        self.assertEqual(len(returned.tokens), len(self.doc.tokens))
+
+    def test_deleted_cdli_word_of_another_form_still_fails(self):
+        words_of_another_text = self.words_as_sent()
+        words_of_another_text[0] = ("o.1.1", "2(u)")
+        with self.assertRaises(ConversionError):
+            from_tsv(
+                mangle_rows(self.tsv,
+                            self.without_the_word_annotation_of("1-1")),
+                "P100065", words_as_sent=words_of_another_text)
+
+    def test_edited_or_emptied_word_id_is_put_back(self):
+        for replacement in ("o.9.9", "*"):
+            def change_the_id(row):
+                cells = row.rstrip("\t").split("\t")
+                if cells[0] == "1-1":
+                    self.assertEqual(cells[6], "o.1.1")
+                    cells[6] = replacement
+                return "\t".join(cells) + "\t"
+            returned = from_tsv(mangle_rows(self.tsv, change_the_id),
+                                "P100065",
+                                words_as_sent=self.words_as_sent())
+            self.assertEqual(returned.tokens[0].cdli_id, "o.1.1")
+            self.assertEqual(returned.tokens[0].segm, "1(u)[ten]")
+            self.assertEqual(returned.words_without_annotation, [])
+            self.assertEqual(len(returned.reader_notes), 1)
+
+    def test_clean_export_leaves_no_reader_notes(self):
+        returned = from_tsv(self.tsv, "P100065",
+                            words_as_sent=self.words_as_sent())
+        self.assertEqual(returned.reader_notes, [])
+        self.assertEqual(returned.words_without_annotation, [])
+
     def test_sub_token_annotation_fails(self):
         def add_subtoken(row):
             if row.startswith("1-1\t"):

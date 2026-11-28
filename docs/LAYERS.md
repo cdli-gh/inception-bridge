@@ -19,9 +19,9 @@ Create under Project Settings > Layers:
 - Features, all of type Primitive: string (create in this order so new
   projects match):
   1. `cdliId`: the hierarchical CDLI word ID (`o.1.1`). Identity,
-     never edited. Mark read-only if the INCEpTION version supports
-     it; either way the bridge parks a document whose IDs no longer
-     match the source (reconciliation), so edits cannot corrupt data.
+     never edited. INCEpTION 42.2 has no read-only feature; the bridge
+     puts an emptied or edited ID back from the words as they were
+     sent (docs/CONVENTIONS.md), so edits cannot corrupt data.
   2. `segm`: the full SEGM string. Editable, canonical.
   3. `xpos`: the full templatic morphology string. Editable,
      canonical. The bridge checks at export that edited tokens keep

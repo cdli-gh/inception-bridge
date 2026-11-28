@@ -25,6 +25,7 @@
   "webhook_triggers": {
     "default": ["CURATION_FINISHED"]
   },
+  "changed_words_merged_at_most": 0,
   "submission": {
     "kind": "directory",
     "directory": "submissions",

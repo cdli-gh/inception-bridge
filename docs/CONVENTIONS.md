@@ -87,11 +87,18 @@ layer configuration is infrastructure, not UI clicking.
   `webanno.custom.CDLIWord` and Dependency are ignored: editing a
   derived feature is inert by design.
 - Rejected with a full per-line report (parks as
-  `export_conversion_failed`, never auto-submits): a token without a
-  CDLI Word annotation or with an empty or duplicate `cdliId`; stacked
-  CDLI Word annotations; a CDLI Word annotation spanning several
-  tokens; sub-token annotations; more than one dependency head on a
-  token; a dependency head that matches no token.
+  `export_conversion_failed`, never auto-submits): stacked CDLI Word
+  annotations; a CDLI Word annotation spanning several tokens;
+  sub-token annotations; a duplicate `cdliId`; more than one
+  dependency head on a token; a dependency head that matches no
+  token.
+- A token without a CDLI Word annotation, or with an emptied or edited
+  `cdliId`, keeps its identity: the ledger holds the words as they
+  were sent, tokens never change in INCEpTION, and the word at the
+  same place with the same form is the same word. A deleted
+  annotation counts as its fields emptied; each such word is named in
+  `reader_notes` of the provenance. Without the ledger copy (an import
+  recorded by an older bridge) such a token is rejected as before.
 - Slot-count check, at export: for every token the round trip
   changed, the number of SEGM morpheme units must equal the number of
   dot-separated XPOSTAG labels, and SEGM must parse. Failures park
@@ -100,9 +107,51 @@ layer configuration is infrastructure, not UI clicking.
   tokens predate the rule (zero-exponent labels such as `NF`, e.g.
   `zal[pass]-a` with `NF.V.PT`), and legacy documents must keep
   round-tripping untouched.
-- An edited `cdliId` surfaces as a tokenisation mismatch against the
-  current source during reconciliation and parks as
-  `source_conflict`.
+
+## Merge with the CDLI text at export
+
+The ledger keeps two copies of each text, written once, when the
+document is imported: the base (the CDLI text as fetched, before any
+pre-annotation) and the copy as sent to INCEpTION. One record per text
+and project.
+
+At export the INCEpTION document is merged with the text as it is on
+CDLI now, against the base, word by word (word ID and form) and field
+by field:
+
+| Base to INCEpTION | Base to CDLI | Result |
+|---|---|---|
+| same | same | base |
+| changed | same | INCEpTION |
+| same | changed | CDLI |
+| changed to X | changed to X | X |
+| changed to X | changed to Y | X, and the conflict is listed in the provenance |
+
+- Fields: lemma (citation form and guide word), bearer, sense,
+  morphology, part of speech, labels, head with its relation, and
+  each MISC key. `lugal[king][-ak][-ø]` with `N.GEN.ABS` is the lemma
+  `lugal[king]`, the morphology `~[-ak][-ø]`, the part of speech `N`
+  and the labels `~.GEN.ABS` (`~` stands for the lexical unit). A word
+  whose analysis does not split this way in all three versions is
+  merged on SEGM and XPOSTAG as wholes.
+- Words follow CDLI. A word added there is taken as it is. A word
+  removed or read differently there loses what INCEpTION did to it,
+  and the loss is listed. `changed_words_merged_at_most` (default 0)
+  says how many such words a text may have and still be merged; above
+  it the text parks as `source_conflict`.
+- The merged file is checked again: the slot count of every word that
+  differs from the CDLI text, heads that are words of the text, no
+  cycle, no arc across marked sentences. A file that fails parks as
+  `merged_annotation_fails_checks`.
+- The provenance carries `source_drift` (the CDLI text changed since
+  the import), `merge` (counts, conflicts, lost work, values removed
+  in INCEpTION) and `base_recorded_late` (the ledger had no record of
+  a document INCEpTION already held, so the base is the CDLI text of
+  that later day).
+- An import recorded by an older bridge has no copy, only a checksum.
+  It is submitted as exported, flagged `source_drift` when the CDLI
+  text changed with the same words, and parked as `source_conflict`
+  when the words changed.
 
 ## SEGM unit segmentation (normative for the slot check and cf/gw/sense)
 

@@ -113,6 +113,8 @@ class BridgeService:
                 "linked; an administrator can set it under "
                 "Admin > Users")
 
+        self.ledger.remember_identity(cdli_user, inception_user)
+
         try:
             return self._annotate(canonical, numeric,
                                   cdli_user, inception_user)
@@ -125,23 +127,6 @@ class BridgeService:
 
     def _annotate(self, canonical: str, numeric: int,
                   cdli_user: str, inception_user: str) -> Result:
-        existing = self.ledger.find(canonical)
-        if existing:
-            project = self.aero.find_project(existing.project)
-            if project is None:
-                log.warning("ledger has %s in %s but the project is "
-                            "gone; re-importing", canonical,
-                            existing.project)
-            else:
-                self.aero.ensure_annotator(project["id"], inception_user)
-                return Result(200, {
-                    "status": "existing",
-                    "p_number": canonical,
-                    "project": existing.project,
-                    "document_id": existing.document_id,
-                    "deep_link": self.aero.deep_link(
-                        project, existing.document_id)})
-
         try:
             metadata = self.cdli.metadata(numeric)
         except ArtifactNotFound:
@@ -167,6 +152,23 @@ class BridgeService:
                 422, "unsupported_language",
                 f"{canonical} has no language routed to an INCEpTION "
                 "project")
+
+        existing = self.ledger.find(canonical, project_name)
+        if existing:
+            project = self.aero.find_project(existing.project)
+            if project is None:
+                log.warning("ledger has %s in %s but the project is "
+                            "gone; re-importing", canonical,
+                            existing.project)
+            else:
+                self.aero.ensure_annotator(project["id"], inception_user)
+                return Result(200, {
+                    "status": "existing",
+                    "p_number": canonical,
+                    "project": existing.project,
+                    "document_id": existing.document_id,
+                    "deep_link": self.aero.deep_link(
+                        project, existing.document_id)})
 
         try:
             source, source_kind = fetch_source(self.cdli, canonical,
@@ -223,6 +225,11 @@ class BridgeService:
             log.info("imported %s into %s as document %s (%s tokens)",
                      canonical, project_name, doc["id"],
                      len(document.tokens))
+        else:
+            log.warning(
+                "INCEpTION already holds %s in %s but the ledger had "
+                "no record of it; the base of its merge is the CDLI "
+                "text of today", canonical, project_name)
 
         self.ledger.record(ImportRecord(
             p_number=canonical, project=project_name,
@@ -230,7 +237,10 @@ class BridgeService:
             source_checksum=hashlib.sha256(
                 source.encode("utf-8")).hexdigest(),
             cdli_user=cdli_user, inception_user=inception_user,
-            imported_at=utcnow(), source_kind=source_kind))
+            imported_at=utcnow(), source_kind=source_kind,
+            base_document=source,
+            preannotated_document=cdli_conll.serialize(document),
+            base_recorded_late=status == "existing"))
 
         return Result(201 if status == "imported" else 200, {
             "status": status,
@@ -249,14 +259,21 @@ class BridgeService:
         except ValueError:
             return Result.error(400, "bad_p_number",
                                 f"{p_number!r} is not a P-number")
-        record = self.ledger.find(canonical)
-        if record is None:
+        records = self.ledger.imports_of(canonical)
+        if not records:
             return Result.error(404, "not_imported",
                                 f"{canonical} is not under annotation")
+        record = records[0]
         return Result(200, {
             "status": "imported",
             "p_number": record.p_number,
             "project": record.project,
             "document_id": record.document_id,
             "imported_at": record.imported_at,
-            "cdli_user": record.cdli_user})
+            "cdli_user": record.cdli_user,
+            "projects": [
+                {"project": one.project,
+                 "document_id": one.document_id,
+                 "imported_at": one.imported_at,
+                 "cdli_user": one.cdli_user}
+                for one in records]})

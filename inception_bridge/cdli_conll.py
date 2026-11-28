@@ -70,6 +70,12 @@ class Document:
     # Comment lines other than #new_text= and the column header,
     # preserved verbatim (they are regenerated, these are not).
     extra_comments: list[str] = field(default_factory=list)
+    # Word IDs whose annotation was deleted in INCEpTION and whose
+    # identity the reader took from the words as they were sent.
+    words_without_annotation: list[str] = field(default_factory=list)
+    # What the reader of an export put right by itself, for the
+    # provenance of the submission.
+    reader_notes: list[str] = field(default_factory=list)
 
 
 def _is_column_header(line: str) -> bool:

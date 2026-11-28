@@ -23,6 +23,11 @@ layers, and fails loudly (full per-line report) on anything CDLI-CoNLL
 cannot represent: stacked or multi-token CDLI Word or Dependency
 annotations, sub-token annotations, a token without a cdliId.
 
+Given the words as they were sent, the reader keeps the identity of a
+word whose CDLI Word annotation was deleted and of a word whose
+``cdliId`` was emptied or edited: tokens never change in INCEpTION, so
+the word at the same place with the same form is the same word.
+
 Document-level comment lines from the CDLI source do not travel
 through TSV; the export path restores them from the current source.
 """
@@ -259,9 +264,22 @@ def _feature_value(raw: str) -> str:
 
 
 def from_tsv(text: str, text_id: str,
-             source: str = "<string>") -> Document:
-    """Rebuild a CDLI-CoNLL Document from an INCEpTION TSV export."""
+             source: str = "<string>",
+             words_as_sent: list[tuple[str, str]] | None = None
+             ) -> Document:
+    """Rebuild a CDLI-CoNLL Document from an INCEpTION TSV export.
+
+    ``words_as_sent`` lists the (word ID, form) pairs of the document
+    as INCEpTION received it, in order. Tokens never change in
+    INCEpTION, so the word at the same place with the same form gives
+    back the identity of a word whose CDLI Word annotation was deleted
+    or whose ``cdliId`` was emptied or edited. Without the list such a
+    word is an issue, as before.
+    """
     issues: list[Issue] = []
+    words_without_annotation: list[str] = []
+    reader_notes: list[str] = []
+    place_among_the_words = -1
 
     layers: list[_Layer] = []
     body_start = 0
@@ -339,35 +357,57 @@ def from_tsv(text: str, text_id: str,
                 f"{total_columns} from the header"))
             continue
         form = cells[2]  # raw document text, like the reference
+        place_among_the_words += 1
+        word_as_sent = None
+        if words_as_sent is not None \
+                and place_among_the_words < len(words_as_sent) \
+                and words_as_sent[place_among_the_words][1] == form:
+            word_as_sent = words_as_sent[place_among_the_words][0]
 
         raw_word = cells[word_columns["cdliId"]]
-        if raw_word == "_":
-            issues.append(Issue(
-                line_no, f"token {tsv_id} ({form!r}) has no CDLI Word "
-                "annotation; cannot map back to CDLI-CoNLL"))
-            continue
-        stacked = _split_stacked(raw_word)
-        if len(stacked) > 1:
-            issues.append(Issue(
-                line_no, f"token {tsv_id} has {len(stacked)} stacked "
-                "CDLI Word annotations; only one is representable"))
-            continue
-        value, span_id = _strip_disambiguation(stacked[0])
-        if span_id is not None:
-            other = word_span_positions.get(span_id)
-            if other is not None and other != tsv_id:
+        annotation_was_deleted = raw_word == "_"
+        if annotation_was_deleted:
+            if word_as_sent is None:
                 issues.append(Issue(
-                    line_no, f"CDLI Word annotation spans tokens "
-                    f"{other} and {tsv_id}; multi-token words are not "
+                    line_no, f"token {tsv_id} ({form!r}) has no CDLI "
+                    "Word annotation; cannot map back to CDLI-CoNLL"))
+                continue
+            cdli_id = word_as_sent
+            words_without_annotation.append(cdli_id)
+            reader_notes.append(
+                f"{cdli_id} {form}: the CDLI Word annotation was "
+                "deleted in INCEpTION")
+        else:
+            stacked = _split_stacked(raw_word)
+            if len(stacked) > 1:
+                issues.append(Issue(
+                    line_no, f"token {tsv_id} has {len(stacked)} "
+                    "stacked CDLI Word annotations; only one is "
                     "representable"))
                 continue
-            word_span_positions[span_id] = tsv_id
-        cdli_id = unescape_value(value) if value != "*" else ""
-        if not cdli_id:
-            issues.append(Issue(
-                line_no, f"token {tsv_id} ({form!r}) has an empty "
-                "cdliId"))
-            continue
+            value, span_id = _strip_disambiguation(stacked[0])
+            if span_id is not None:
+                other = word_span_positions.get(span_id)
+                if other is not None and other != tsv_id:
+                    issues.append(Issue(
+                        line_no, f"CDLI Word annotation spans tokens "
+                        f"{other} and {tsv_id}; multi-token words are "
+                        "not representable"))
+                    continue
+                word_span_positions[span_id] = tsv_id
+            cdli_id = unescape_value(value) if value != "*" else ""
+            if word_as_sent is not None and cdli_id != word_as_sent:
+                reader_notes.append(
+                    f"{word_as_sent} {form}: cdliId was "
+                    + (f"changed to {cdli_id!r}" if cdli_id
+                       else "emptied")
+                    + " in INCEpTION; the ID as sent is kept")
+                cdli_id = word_as_sent
+            if not cdli_id:
+                issues.append(Issue(
+                    line_no, f"token {tsv_id} ({form!r}) has an empty "
+                    "cdliId"))
+                continue
         if cdli_id in seen_cdli_ids:
             issues.append(Issue(
                 line_no, f"duplicate cdliId {cdli_id!r}"))
@@ -376,7 +416,7 @@ def from_tsv(text: str, text_id: str,
 
         def word_feature(name: str) -> str:
             index = word_columns[name]
-            if index is None:
+            if index is None or annotation_was_deleted:
                 return "_"
             values = _split_stacked(cells[index])
             return _feature_value(values[0])
@@ -423,4 +463,6 @@ def from_tsv(text: str, text_id: str,
         issues.append(Issue(0, "no token rows found"))
     if issues:
         raise ConversionError(source, issues)
-    return Document(text_id=text_id, tokens=tokens)
+    return Document(text_id=text_id, tokens=tokens,
+                    words_without_annotation=words_without_annotation,
+                    reader_notes=reader_notes)

@@ -41,6 +41,10 @@ class BridgeConfig:
     submission: dict = field(
         default_factory=lambda: {"kind": "directory",
                                  "directory": "submissions"})
+    # How many words may have been added, removed or read differently
+    # on CDLI since the import for the export still to be merged; a
+    # text with more parks as source_conflict.
+    changed_words_merged_at_most: int = 0
     extra: dict = field(default_factory=dict)
 
 
@@ -128,6 +132,8 @@ def load_config(path: str | Path) -> BridgeConfig:
         webhook_triggers=data.get(
             "webhook_triggers", {"default": ["CURATION_FINISHED"]}),
         submission=submission,
+        changed_words_merged_at_most=int(
+            data.get("changed_words_merged_at_most", 0)),
         extra=data,
     )
 

@@ -115,6 +115,53 @@ class AnnotateFlowTests(unittest.TestCase):
         self.assertEqual(result.payload["status"], "existing")
         self.assertEqual(len(self.inception.documents[1]), 1)
         self.assertIsNotNone(self.service.ledger.find("P100065"))
+        self.assertTrue(
+            self.service.ledger.find("P100065").base_recorded_late)
+
+    def test_role_listed_one_entry_per_role_is_not_granted_again(self):
+        # the shape INCEpTION 42.2 gives
+        self.inception.permissions[1] = [
+            {"project": 1, "role": "ANNOTATOR", "user": "epp-inception"}]
+        self.service.annotate("P100065", "epp")
+        self.assertFalse(any(
+            call.startswith("POST") and "/permissions/" in call
+            for call in self.inception.calls))
+
+    def test_identity_sent_by_the_site_is_remembered(self):
+        self.service.annotate("P100065", "someone",
+                              inception_user="someone-in-inception")
+        self.assertEqual(
+            self.service.ledger.cdli_user_of("someone-in-inception"),
+            "someone")
+        self.assertIsNone(self.service.ledger.cdli_user_of("nobody"))
+
+    def test_import_keeps_the_text_as_fetched_and_as_sent(self):
+        self.service.annotate("P100065", "epp")
+        record = self.service.ledger.find(
+            "P100065", "linguistic annotation Sumerian")
+        self.assertEqual(record.base_document, self.cdli.conll[100065])
+        self.assertTrue(
+            record.preannotated_document.startswith("#new_text=P100065"))
+        self.assertFalse(record.base_recorded_late)
+
+    def test_text_in_one_project_can_be_imported_into_another(self):
+        self.service.annotate("P100065", "epp")
+        self.service.config.routing["sux"] = \
+            "linguistic annotation Akkadian"
+        self.service.config.routing["sumerian"] = \
+            "linguistic annotation Akkadian"
+        result = self.service.annotate("P100065", "epp")
+        self.assertEqual(result.payload["status"], "imported")
+        self.assertEqual(result.payload["project"],
+                         "linguistic annotation Akkadian")
+        self.assertEqual(len(self.inception.documents[1]), 1)
+        self.assertEqual(len(self.inception.documents[2]), 1)
+        status = self.service.text_status("P100065")
+        self.assertEqual(
+            sorted(one["project"]
+                   for one in status.payload["projects"]),
+            ["linguistic annotation Akkadian",
+             "linguistic annotation Sumerian"])
 
     def test_unknown_user(self):
         result = self.service.annotate("P100065", "stranger")

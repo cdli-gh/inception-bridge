@@ -137,7 +137,11 @@ class AeroClient:
         """Grant ANNOTATOR to username if not already present."""
         for entry in self.list_permissions(project_id):
             subject = entry.get("user") or entry.get("subject")
-            roles = entry.get("permissions") or entry.get("roles") or []
+            roles = list(entry.get("permissions")
+                         or entry.get("roles") or [])
+            # INCEpTION 42.2 lists one entry per role, under "role"
+            if entry.get("role"):
+                roles.append(entry["role"])
             if subject == username and any(
                     str(r).upper().endswith("ANNOTATOR") for r in roles):
                 return

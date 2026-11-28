@@ -178,6 +178,19 @@ Exit: a listed annotator goes from artifact page to annotating in under
       conll-merge tool; submissions land as reviewable diffs anyway,
       and conll-merge can replace `_reconcile` later if token-level
       merging of diverged sources is ever wanted.)
+- [x] Schema v2, first step (27 Nov 2026, branch `feature/layers-v2`):
+      the ledger keeps one record per text and project, with the text
+      as fetched and as sent; the export merges field by field with
+      the CDLI text of the moment against that base
+      (three_way_merge.py, word_parts.py), checks the merged file and
+      lists conflicts in the provenance; the TSV reader keeps the
+      identity of a word whose annotation was deleted or whose ID was
+      edited. `_reconcile` stays for imports recorded without a copy.
+      See "Merge with the CDLI text at export" in docs/CONVENTIONS.md.
+      Also: a project role listed one entry per role (INCEpTION 42.2)
+      is recognised, so the annotator role is granted once; the ledger
+      remembers which CDLI account asked under which INCEpTION name,
+      so people linked only in the CDLI users table are credited.
 - [x] Submission behind one interface (submitter.py):
       DirectorySubmitter (default: per-submission dir with .conll +
       provenance.json, credential-free) and GitHubSubmitter (branch,
