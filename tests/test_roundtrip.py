@@ -6,17 +6,23 @@ serialisation of the original file)."""
 import unittest
 from pathlib import Path
 
-from inception_bridge import from_conllu, parse, serialize, to_conllu
+from inception_bridge import (from_conllu, from_tsv, parse, serialize,
+                              to_conllu, to_tsv)
 from inception_bridge.convert import escape_misc, unescape_misc
 
 DATA = Path(__file__).parent / "data"
 
 
+def corpus_paths():
+    paths = sorted(DATA.glob("*.conll")) \
+        + sorted((DATA / "golden").glob("*.conll"))
+    assert len(paths) >= 10
+    return paths
+
+
 class CorpusRoundTripTests(unittest.TestCase):
     def test_corpus_round_trips_byte_identical(self):
-        paths = sorted(DATA.glob("*.conll"))
-        self.assertGreaterEqual(len(paths), 4)
-        for path in paths:
+        for path in corpus_paths():
             with self.subTest(text=path.name):
                 doc = parse(path.read_text(encoding="utf-8"),
                             source=path.name)
@@ -24,6 +30,31 @@ class CorpusRoundTripTests(unittest.TestCase):
                 back = serialize(from_conllu(to_conllu(doc),
                                              source=path.name))
                 self.assertEqual(back, canonical)
+
+    def test_atf_skeleton_round_trips_through_both_transports(self):
+        from inception_bridge.atf_skeleton import skeleton_from_atf
+        atf = (DATA / "atf" / "P209904.atf").read_text(
+            encoding="utf-8")
+        doc = skeleton_from_atf(atf, "P209904", source="P209904")
+        canonical = serialize(doc)
+        self.assertEqual(
+            serialize(from_conllu(to_conllu(doc))), canonical)
+        self.assertEqual(
+            serialize(from_tsv(to_tsv(doc), "P209904")), canonical)
+
+    def test_corpus_round_trips_through_tsv(self):
+        # document-level comments do not travel through TSV (the
+        # export path restores them from the current source), so they
+        # are restored here before comparing
+        for path in corpus_paths():
+            with self.subTest(text=path.name):
+                doc = parse(path.read_text(encoding="utf-8"),
+                            source=path.name)
+                canonical = serialize(doc)
+                returned = from_tsv(to_tsv(doc), doc.text_id,
+                                    source=path.name)
+                returned.extra_comments = list(doc.extra_comments)
+                self.assertEqual(serialize(returned), canonical)
 
     def test_conllu_output_is_well_formed(self):
         for path in sorted(DATA.glob("*.conll")):

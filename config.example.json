@@ -18,7 +18,7 @@
   "users_file": "users.tsv",
   "ledger_file": "ledger.sqlite",
   "api_key_env": "BRIDGE_API_KEY",
-  "document_format": "conllu",
+  "document_format": "ctsv3",
   "listen": {"host": "127.0.0.1", "port": 8095},
 
   "webhook_token_env": "BRIDGE_WEBHOOK_TOKEN",

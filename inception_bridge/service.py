@@ -13,7 +13,7 @@ import hashlib
 import logging
 from dataclasses import dataclass, field
 
-from . import atf_skeleton, cdli_conll, convert
+from . import atf_skeleton, cdli_conll, formats
 from .aero import AeroClient
 from .cdli_api import (ArtifactNotFound, CdliClient, NoAnnotation,
                        NoInscription, atf_language, languages_of,
@@ -192,7 +192,8 @@ class BridgeService:
 
         try:
             document = cdli_conll.parse(source, source=canonical)
-            conllu = convert.to_conllu(document)
+            payload = formats.render(document,
+                                     self.config.document_format)
         except cdli_conll.ConversionError as err:
             log.error("conversion failed for %s:\n%s", canonical, err)
             return Result.error(
@@ -210,12 +211,13 @@ class BridgeService:
 
         self.aero.ensure_annotator(project["id"], inception_user)
 
-        doc_name = f"{canonical}.conllu"
+        doc_name = formats.document_name(canonical,
+                                         self.config.document_format)
         doc = self.aero.find_document(project["id"], doc_name)
         status = "existing"
         if doc is None:
             doc = self.aero.import_document(
-                project["id"], doc_name, conllu,
+                project["id"], doc_name, payload,
                 fmt=self.config.document_format)
             status = "imported"
             log.info("imported %s into %s as document %s (%s tokens)",

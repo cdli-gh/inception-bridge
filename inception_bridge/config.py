@@ -13,6 +13,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import formats
+
 
 @dataclass
 class BridgeConfig:
@@ -29,6 +31,9 @@ class BridgeConfig:
     listen_host: str = "127.0.0.1"
     listen_port: int = 8095
     document_format: str = "conllu"
+    # Host header for CDLI requests, when the URL host is a container
+    # name the framework's vhost-dependent routing does not recognise
+    cdli_host_header: str | None = None
     # export path (Phase 4)
     webhook_token: str | None = None
     webhook_triggers: dict[str, list[str]] = field(
@@ -108,6 +113,7 @@ def load_config(path: str | Path) -> BridgeConfig:
             "deep_link_template",
             "{url}/p/{project_id}/annotate/{document_id}"),
         cdli_url=data["cdli"]["url"].rstrip("/"),
+        cdli_host_header=data["cdli"].get("host") or None,
         routing={k.lower(): v for k, v in data["routing"].items()},
         language_priority=[k.lower()
                            for k in data.get("language_priority", [])],
@@ -116,7 +122,8 @@ def load_config(path: str | Path) -> BridgeConfig:
         api_key=api_key,
         listen_host=listen.get("host", "127.0.0.1"),
         listen_port=int(listen.get("port", 8095)),
-        document_format=data.get("document_format", "conllu"),
+        document_format=formats.check(
+            data.get("document_format", "conllu")),
         webhook_token=webhook_token,
         webhook_triggers=data.get(
             "webhook_triggers", {"default": ["CURATION_FINISHED"]}),

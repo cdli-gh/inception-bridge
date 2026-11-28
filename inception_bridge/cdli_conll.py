@@ -153,3 +153,48 @@ def serialize(doc: Document) -> str:
     lines += doc.extra_comments
     lines += [tok.row() for tok in doc.tokens]
     return "\n".join(lines) + "\n"
+
+
+# Sentence segmentation is annotation, not file structure: the MISC
+# column of a sentence-initial word carries SentB=Y (one item among
+# |-separated MISC attributes). The first word of a text starts a
+# sentence implicitly; nothing is numbered, scripts count.
+SENTENCE_MARKER = "SentB=Y"
+
+
+def starts_sentence(token: Token) -> bool:
+    return SENTENCE_MARKER in token.misc.split("|")
+
+
+def sentence_groups(doc: Document) -> list[list[Token]]:
+    """Tokens grouped into marked sentences; one group when unmarked."""
+    groups: list[list[Token]] = []
+    for token in doc.tokens:
+        if not groups or starts_sentence(token):
+            groups.append([])
+        groups[-1].append(token)
+    return groups
+
+
+def sentence_issues(doc: Document) -> list[Issue]:
+    """Dependency arcs crossing a marked sentence boundary.
+
+    An arc into another sentence means either the arc or the SentB
+    marker is wrong; report it rather than guessing.
+    """
+    groups = sentence_groups(doc)
+    if len(groups) < 2:
+        return []
+    group_of = {token.cdli_id: index
+                for index, group in enumerate(groups)
+                for token in group}
+    issues: list[Issue] = []
+    for token in doc.tokens:
+        if token.head in ("_", "0"):
+            continue
+        if group_of[token.head] != group_of[token.cdli_id]:
+            issues.append(Issue(
+                0, f"{token.cdli_id}: HEAD {token.head} lies in "
+                "another marked sentence; either the arc or a "
+                f"{SENTENCE_MARKER} marker is wrong"))
+    return issues

@@ -1,0 +1,78 @@
+#FORMAT=WebAnno TSV 3.3
+#T_SP=de.tudarmstadt.ukp.dkpro.core.api.lexmorph.type.pos.POS|PosValue|coarseValue
+#T_SP=de.tudarmstadt.ukp.dkpro.core.api.segmentation.type.Lemma|value
+#T_SP=webanno.custom.CDLIWord|cdliId|cf|gw|misc|segm|sense|xpos
+#T_RL=de.tudarmstadt.ukp.dkpro.core.api.syntax.type.dependency.Dependency|DependencyType|flavor|BT_de.tudarmstadt.ukp.dkpro.core.api.lexmorph.type.pos.POS
+
+
+#Text=1(u) gin2 ku3-babbar
+1-1	0-4	1(u)	NU	NUM	1(u)\[ten\]	o.1.1	1(u)	ten	*	1(u)\[ten\]	*	NU	_	_	_	
+1-2	5-9	gin2	N	NOUN	gig\[unit\]	o.1.2	gig	unit	*	gig\[unit\]	*	N	*	basic	1-1	
+1-3	10-20	ku3-babbar	N	NOUN	kugbabbar\[silver\]	o.1.3	kugbabbar	silver	*	kugbabbar\[silver\]	*	N	*	basic	3-1	
+
+#Text=iti min-esz3-ta
+2-1	21-24	iti	N	NOUN	iti\[month\]	o.2.1	iti	month	*	iti\[month\]	*	N	_	_	_	
+2-2	25-36	min-esz3-ta	MN.ABL	PROPN	Minesz\[1\]	o.2.2	Minesz	1	*	Minesz\[1\]-ta	*	MN.ABL	_	_	_	
+
+#Text=u4 5(disz)-am3 zal-la
+3-1	37-39	u4	N	NOUN	ud\[day\]	o.3.1	ud	day	*	ud\[day\]	*	N	_	_	_	
+3-2	40-51	5(disz)-am3	NU.GEN.COP-3-SG	NUM	5(disz)\[one\]	o.3.2	5(disz)	one	*	5(disz)\[one\]\[-ak\]-am	*	NU.GEN.COP-3-SG	_	_	_	
+3-3	52-58	zal-la	NF.V.PT	VERB	zal\[pass\]	o.3.3	zal	pass	*	zal\[pass\]-a	*	NF.V.PT	_	_	_	
+
+#Text=lugal-he2-gal2
+4-1	59-73	lugal-he2-gal2	PN	PROPN	Lugalhegal\[1\]	o.4.1	Lugalhegal	1	*	Lugalhegal\[1\]	*	PN	_	_	_	
+
+#Text=in-la2-e-a
+5-1	74-84	in-la2-e-a	FIN.L1.3-SG-NH-P.V.3-SG-A.SUB	VERB	la\[weigh\]	o.5.1	la	weigh	*	i-ni\[-b\]-la\[weigh\]-e-a	*	FIN.L1.3-SG-NH-P.V.3-SG-A.SUB	_	_	_	
+
+#Text=bi2-in-du11
+6-1	85-96	bi2-in-du11	3-SG-NH.L3.3-SG-H-A.V.3-SG-P	VERB	dug\[speak\]	o.6.1	dug	speak	*	b-i-n-dug\[speak\]\[-ø\]	*	3-SG-NH.L3.3-SG-H-A.V.3-SG-P	_	_	_	
+
+#Text=tukum-bi nu-la2
+7-1	97-105	tukum-bi	CNJ	CCONJ	tukumbi\[if\]	o.7.1	tukumbi	if	*	tukumbi\[if\]	*	CNJ	_	_	_	
+7-2	106-112	nu-la2	NEG.3-SG-NH-A.V.3-SG-P.SUB	VERB	la\[weigh\]	o.7.2	la	weigh	*	nu-\[b\]-la\[weigh\]\[-e\]\[-a\]	*	NEG.3-SG-NH-A.V.3-SG-P.SUB	_	_	_	
+
+#Text=2(u) sze gur lugal
+8-1	113-117	2(u)	NU	NUM	2(u)\[ten\]	r.1.1	2(u)	ten	*	2(u)\[ten\]	*	NU	_	_	_	
+8-2	118-121	sze	N	NOUN	sze\[barley\]	r.1.2	sze	barley	*	sze\[barley\]	*	N	_	_	_	
+8-3	122-125	gur	N	NOUN	gur\[unit\]	r.1.3	gur	unit	*	gur\[unit\]	*	N	_	_	_	
+8-4	126-131	lugal	N.GEN.ABS	NOUN	lugal\[king\]	r.1.4	lugal	king	*	lugal\[king\]\[-ak\]\[-ø\]	*	N.GEN.ABS	_	_	_	
+
+#Text=i3-ag2-e-a
+9-1	132-142	i3-ag2-e-a	FIN.3-SG-HN-P.V.3-SG-A.SUB	VERB	ag\[measure\]	r.2.1	ag	measure	*	i\[-b\]-ag\[measure\]-e-a	*	FIN.3-SG-HN-P.V.3-SG-A.SUB	_	_	_	
+
+#Text=mu lugal in-pa3
+10-1	143-145	mu	N	NOUN	mu\[name\]	r.3.1	mu	name	*	mu\[name\]	*	N	_	_	_	
+10-2	146-151	lugal	N.GEN.ABS	NOUN	lugal\[king\]	r.3.2	lugal	king	*	lugal\[king\]\[-ak\]\[-ø\]	*	N.GEN.ABS	_	_	_	
+10-3	152-158	in-pa3	FIN.3-SG-H-A.V.3-SG-P	VERB	pad\[name\]	r.3.3	pad	name	*	i-n-pad\[name\]\[-ø\]	*	FIN.3-SG-H-A.V.3-SG-P	_	_	_	
+
+#Text=igi a-tu-sze3
+11-1	159-162	igi	N	NOUN	igi\[eye\]	r.4.1	igi	eye	*	igi\[eye\]	*	N	_	_	_	
+11-2	163-172	a-tu-sze3	PN.GEN.TERM	PROPN	Atu\[1\]	r.4.2	Atu	1	*	Atu\[1\]\[-ak\]-sze	*	PN.GEN.TERM	_	_	_	
+
+#Text=igi ab-ba-gi-na-sze3
+12-1	173-176	igi	N	NOUN	igi\[eye\]	r.5.1	igi	eye	*	igi\[eye\]	*	N	_	_	_	
+12-2	177-193	ab-ba-gi-na-sze3	PN.GEN.TERM	PROPN	Abbagina\[1\]	r.5.2	Abbagina	1	*	Abbagina\[1\]\[-ak\]-sze	*	PN.GEN.TERM	_	_	_	
+
+#Text=igi lugal-nesag-e-sze3
+13-1	194-197	igi	N	NOUN	igi\[eye\]	r.6.1	igi	eye	*	igi\[eye\]	*	N	_	_	_	
+13-2	198-216	lugal-nesag-e-sze3	PN.GEN.TERM	PROPN	Lugalnesage\[1\]	r.6.2	Lugalnesage	1	*	Lugalnesage\[1\]\[-ak\]-sze	*	PN.GEN.TERM	_	_	_	
+
+#Text=iti min-esz3
+14-1	217-220	iti	N	NOUN	iti\[month\]	r.7.1	iti	month	*	iti\[month\]	*	N	_	_	_	
+14-2	221-229	min-esz3	MN.L1	PROPN	Minesz\[1\]	r.7.2	Minesz	1	*	Minesz\[1\]\[-'a\]	*	MN.L1	_	_	_	
+
+#Text=mu {d}i-bi2-{d}suen lugal
+15-1	230-232	mu	N	NOUN	mu\[year\]	r.8.1	mu	year	*	mu\[year\]	*	N	_	_	_	
+15-2	233-249	{d}i-bi2-{d}suen	RN.ABS	PROPN	Ibbisuen\[1\]	r.8.2	Ibbisuen	1	*	Ibbisuen\[1\]\[-ø\]	*	RN.ABS	_	_	_	
+15-3	250-255	lugal	N.ABS	NOUN	lugal\[king\]	r.8.3	lugal	king	*	lugal\[king\]\[-ø\]	*	N.ABS	_	_	_	
+
+#Text=lugal-he2-gal2
+16-1	256-270	lugal-he2-gal2	PN	PROPN	Lugalhegal\[1\]	s1.1.1	Lugalhegal	1	*	Lugalhegal\[1\]	*	PN	_	_	_	
+
+#Text=dub-sar
+17-1	271-278	dub-sar	N	NOUN	dubsar\[scribe\]	s1.2.1	dubsar	scribe	*	dubsar\[scribe\]	*	N	_	_	_	
+
+#Text=dumu ur-nigar{gar}
+18-1	279-283	dumu	N	NOUN	dumu\[child\]	s1.3.1	dumu	child	*	dumu\[child\]	*	N	_	_	_	
+18-2	284-297	ur-nigar{gar}	PN.GEN	PROPN	Urnigar\[1\]	s1.3.2	Urnigar	1	*	Urnigar\[1\]\[-ak\]	*	PN.GEN	_	_	_	

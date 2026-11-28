@@ -1,9 +1,145 @@
 # CDLI <-> INCEpTION conversion conventions
 
-One page, normative. CDLI-CoNLL is canonical at both boundaries of the
-round trip; CoNLL-U is the working format inside INCEpTION only.
+Normative. CDLI-CoNLL is canonical at both boundaries of the round
+trip and is the storage format; whatever INCEpTION holds is a working
+copy. The transport into and out of INCEpTION is WebAnno TSV 3.3
+(`"document_format": "ctsv3"`); the CoNLL-U transport (`"conllu"`)
+remains available until the TSV pilot is stable and is documented at
+the end of this page.
 
-## CoNLL-U emitted on import (bridge -> INCEpTION)
+## Decisions (2026-08, after the Augsburg meeting)
+
+- Storage stays CDLI-CoNLL. CoNLL-U is a derived export only, never
+  the source of truth.
+- Transport into INCEpTION is WebAnno TSV, so every canonical
+  dimension is an editable, curatable layer. MISC in the CoNLL-U
+  transport preserved SEGM but made it invisible and uneditable; that
+  was the reason to switch.
+- No layer decomposition of SEGM: one editable representation. SEGM
+  and XPOSTAG are position-aligned sequences over one morpheme
+  analysis; XPOS cannot regenerate SEGM, SEGM already contains cf, gw
+  and sense, and SEGM does not segment the surface text (bracketed
+  morphemes are unwritten, the lexical segment is normalised), so
+  there is nothing for sub-token spans to anchor to.
+- Dependencies use CoNLL-U compliant subtypes (`nsubj:erg`, `obj:abs`,
+  `nsubj:abs`) as a tagset on the built-in Dependency layer; no custom
+  relation layer, exports stay UD-valid.
+- Sentence unit: line-anchored sentences inside INCEpTION only (TSV
+  transport). The CoNLL-U transport payload keeps the whole text as
+  one sentence because CoNLL-U forbids heads outside the sentence and
+  CDLI heads cross lines. The bridge maps via the word IDs either way.
+- Linguistic sentence segmentation (EPP, 2026-08-24) is annotation,
+  not file structure: Ur III administrative texts are essentially one
+  sentence per text, literature is not, sentences do not align with
+  lines, and ATF has no sentence marker. CDLI-CoNLL therefore gains no
+  blank-line convention (the format contract stays frozen; blank lines
+  remain normalisation noise); the marker lives in MISC, see the
+  section below. Nothing is numbered: humans mark boundaries, scripts
+  count.
+- Commodity, Predicate and SemArg layers are deferred (schema v1 is
+  frozen).
+
+## WebAnno TSV 3.3 emitted on import (bridge -> INCEpTION)
+
+Layer schema v1. The project must define exactly these layers
+(docs/LAYERS.md); TSV headers hard-bind fully qualified type names, so
+layer configuration is infrastructure, not UI clicking.
+
+| Layer | Kind | Features | Canonical |
+|---|---|---|---|
+| Sentence | built-in | one per surface line | structure |
+| Token | built-in | one per transliterated word | immutable |
+| `webanno.custom.CDLIWord` | span, single token | `cdliId`, `segm`, `xpos`, `misc`, `cf`, `gw`, `sense` | `cdliId` locked identity; `segm`/`xpos`/`misc` canonical, editable; `cf`/`gw`/`sense` derived, locked |
+| Lemma | built-in | `value` from SEGM | derived, discarded on export |
+| POS | built-in | `PosValue` = XPOS, `coarseValue` = projected UPOS | derived, discarded on export |
+| Dependency | built-in | `DependencyType`, `flavor` | canonical HEAD/DEPREL |
+
+- Sentences: tokens grouped by the line part of the CDLI word ID
+  (`o.1.1` -> line `o.1`); one `#Text=` line per surface line; token
+  offsets are UTF-16 based and continue across sentences with one
+  character for the joining newline.
+- `webanno.custom.CDLIWord`: exactly one annotation per token.
+  `cdliId` always present. `segm`, `xpos` and `misc` (the CDLI MISC
+  column) are null when the CDLI column is `_`. `cf`, `gw` and `sense`
+  are parsed from SEGM on import (cf = base of the lexical unit, gw
+  and sense split on `//`); when SEGM does not parse, the raw string
+  is still carried and only the derived features stay empty. Nothing
+  is dropped.
+- Dependency: written on the dependent token, governor by token
+  position, `flavor` = `basic`; root (`HEAD` = 0) is the
+  self-referencing arc WebAnno uses. Arcs cross sentences (lines), so
+  the layer must allow crossing sentence boundaries. A DEPREL without
+  a HEAD is not representable and is rejected at import.
+- Escaping follows the reference implementation exactly: feature
+  values backslash-escape the reserved characters (`\` `[` `]` `|`
+  `_` `->` `;` `*`, tab and newline as `\t`/`\n`, unknown sequences
+  pass through unchanged); the token text column is raw document
+  text, never escaped; `#Text=` escapes only backslash and control
+  characters.
+- Document-level comment lines of the CDLI file do not travel through
+  TSV. The export path restores them from the current CDLI source
+  (they are not editable in INCEpTION under either transport).
+
+## TSV accepted on export (INCEpTION -> bridge)
+
+- Identity comes from `cdliId`; INCEpTION may renumber tokens.
+  Lemma, POS, `cf`, `gw`, `sense` and any layers other than
+  `webanno.custom.CDLIWord` and Dependency are ignored: editing a
+  derived feature is inert by design.
+- Rejected with a full per-line report (parks as
+  `export_conversion_failed`, never auto-submits): a token without a
+  CDLI Word annotation or with an empty or duplicate `cdliId`; stacked
+  CDLI Word annotations; a CDLI Word annotation spanning several
+  tokens; sub-token annotations; more than one dependency head on a
+  token; a dependency head that matches no token.
+- Slot-count check, at export: for every token the round trip
+  changed, the number of SEGM morpheme units must equal the number of
+  dot-separated XPOSTAG labels, and SEGM must parse. Failures park
+  the document with a per-token report. Tokens identical to the
+  current CDLI source are not checked: about 3% of annotated corpus
+  tokens predate the rule (zero-exponent labels such as `NF`, e.g.
+  `zal[pass]-a` with `NF.V.PT`), and legacy documents must keep
+  round-tripping untouched.
+- An edited `cdliId` surfaces as a tokenisation mismatch against the
+  current source during reconciliation and parks as
+  `source_conflict`.
+
+## SEGM unit segmentation (normative for the slot check and cf/gw/sense)
+
+Top-level hyphens separate units; a bracket group belongs to the
+preceding base only when it is a lexical gloss (does not start with
+`-`); every further bracket group is a unit of its own. Examples:
+`lugal[king][-ak][-ø]` has three units; `i-ni[-b]-la[weigh]-e-a` has
+six (`i`, `ni`, `[-b]`, `la[weigh]`, `e`, `a`);
+`nu-[b]-la[weigh][-e][-a]` has five. The lexical unit is the first
+with a base and a non-morpheme gloss; cf is its base, gw its gloss,
+sense the part after `//` when present (guide words of names are the
+structural `1`).
+
+## Sentence segmentation (SentB markers)
+
+- A sentence starts at a word whose CDLI-CoNLL MISC column carries
+  `SentB=Y` as one of its `|`-separated items. The first word of a
+  text starts a sentence implicitly and needs no marker.
+- In INCEpTION the marker is typed into the `misc` feature of the
+  CDLI Word layer, so it is annotated and curated like everything
+  else; display sentences remain line-anchored regardless.
+- The derived CoNLL-U export (`to_conllu(split_sentences=True)`, the
+  CLI `to-conllu`) splits into real sentences when markers exist:
+  a `# newdoc id = <text>` line, `# sent_id = <text>-s<n>` per
+  sentence (ordinals counted by the script), sentence-local HEAD
+  indices. Without markers it emits the single-sentence form. The
+  transport payload into INCEpTION never splits.
+- A dependency arc crossing a marked boundary means either the arc or
+  the marker is wrong: the split export refuses with a per-token
+  report, and `python3 -m inception_bridge check` reports it.
+- Reading CoNLL-U: multi-sentence input is accepted only when it
+  declares itself with `# newdoc id`; a transport export must still
+  be exactly one sentence and fails loudly otherwise.
+
+## CoNLL-U transport (legacy, kept until the TSV pilot is stable)
+
+### CoNLL-U emitted on import (bridge -> INCEpTION)
 
 - One CoNLL-U sentence per text. Dependency heads routinely cross
   surface lines (e.g. P100065 o.1.3 -> o.3.1), and CoNLL-U forbids
@@ -28,7 +164,7 @@ round trip; CoNLL-U is the working format inside INCEpTION only.
 - HEAD/DEPREL: HEAD is the 1-based index of the head token, `0` for
   root, `_` when unannotated; DEPREL verbatim.
 
-## CDLI-CoNLL accepted on export (INCEpTION -> bridge)
+### CoNLL-U accepted on export (INCEpTION -> bridge)
 
 - Exactly one sentence per document; multi-word token ranges and empty
   nodes are rejected.

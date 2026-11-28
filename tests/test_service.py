@@ -14,7 +14,8 @@ from inception_bridge.service import BridgeService
 from fakes import FakeCdli, FakeInception
 
 
-def make_service(tmpdir, users=None, routing=None):
+def make_service(tmpdir, users=None, routing=None,
+                 document_format="conllu"):
     fake_inception = FakeInception()
     fake_cdli = FakeCdli()
     config = BridgeConfig(
@@ -28,7 +29,8 @@ def make_service(tmpdir, users=None, routing=None):
             "akkadian": "linguistic annotation Akkadian"},
         language_priority=["sumerian", "akkadian"],
         users=users if users is not None else {"epp": "epp-inception"},
-        ledger_file=str(Path(tmpdir) / "ledger.sqlite"))
+        ledger_file=str(Path(tmpdir) / "ledger.sqlite"),
+        document_format=document_format)
     service = BridgeService(
         config=config,
         aero=AeroClient(config.inception_url, "bridge", "secret",
@@ -68,6 +70,32 @@ class AnnotateFlowTests(unittest.TestCase):
         self.assertIsNotNone(record)
         self.assertEqual(record.cdli_user, "epp")
         self.assertEqual(len(record.source_checksum), 64)
+
+    def test_tsv_transport_imports_tsv_document(self):
+        service, inception, _ = make_service(self.tmp.name,
+                                             document_format="ctsv3")
+        result = service.annotate("P100065", "epp")
+        self.assertEqual(result.http_status, 201, result.payload)
+        self.assertEqual(inception.documents[1][0]["name"],
+                         "P100065.tsv")
+        payload = inception.imported_payloads[0]
+        self.assertIn(b'name="format"\r\n\r\nctsv3\r\n', payload)
+        self.assertIn(b"#FORMAT=WebAnno TSV 3.3", payload)
+        self.assertIn(b"webanno.custom.CDLIWord", payload)
+
+    def test_cdli_host_header_is_sent_when_configured(self):
+        from inception_bridge.cdli_api import ArtifactNotFound
+        captured = {}
+
+        def transport(method, url, headers, body):
+            captured.update(headers)
+            return 404, b""
+
+        client = CdliClient("http://cdli.test", transport=transport,
+                            host_header="localhost")
+        with self.assertRaises(ArtifactNotFound):
+            client.metadata(1)
+        self.assertEqual(captured.get("Host"), "localhost")
 
     def test_second_call_skips_import_returns_same_link(self):
         first = self.service.annotate("P100065", "epp")

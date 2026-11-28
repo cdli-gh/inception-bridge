@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import logging
 import tempfile
@@ -28,11 +29,13 @@ def webhook_payload(document_id, state="CURATION_FINISHED",
 
 
 class ExportFlowTests(unittest.TestCase):
+    document_format = "conllu"
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.service, self.inception, self.cdli = make_service(
-            self.tmp.name)
+            self.tmp.name, document_format=self.document_format)
         self.outbox = Path(self.tmp.name) / "submissions"
         self.exports = ExportService(
             config=self.service.config, aero=self.service.aero,
@@ -43,6 +46,12 @@ class ExportFlowTests(unittest.TestCase):
         self.inception.annotators[self.document_id] = [
             {"user": "epp-inception", "state": "COMPLETE"}]
 
+    def payload(self, **kwargs):
+        kwargs.setdefault(
+            "name", "P100065."
+            + ("tsv" if self.document_format == "ctsv3" else "conllu"))
+        return webhook_payload(self.document_id, **kwargs)
+
     def curated_text(self):
         return self.inception.curated[self.document_id].decode("utf-8")
 
@@ -51,7 +60,7 @@ class ExportFlowTests(unittest.TestCase):
 
     def test_clean_submission(self):
         result = self.exports.handle_webhook(
-            webhook_payload(self.document_id))
+            self.payload())
         self.assertEqual(result.http_status, 201, result.payload)
         self.assertEqual(result.payload["status"], "submitted")
         bundle_dir = Path(result.payload["reference"])
@@ -66,21 +75,42 @@ class ExportFlowTests(unittest.TestCase):
         self.assertEqual([s.status for s in subs], ["submitted"])
 
     def test_annotation_changes_flow_through(self):
-        # simulate a curator setting XPOS on the first token
+        # simulate a curator setting XPOS on the first token; the new
+        # value keeps one label so the slot-count check passes
         curated = self.curated_text().replace(
-            "\tNU\t", "\tNU.EDITED\t", 1)
+            "\tNU\t", "\tNU-EDITED\t")
         self.set_curated(curated)
         result = self.exports.handle_webhook(
-            webhook_payload(self.document_id))
+            self.payload())
         conll = (Path(result.payload["reference"]) /
                  "P100065.conll").read_text(encoding="utf-8")
-        self.assertIn("NU.EDITED", conll)
+        self.assertIn("NU-EDITED", conll)
+
+    def test_edited_slot_mismatch_is_parked(self):
+        # NU.EDITED has two labels, 1(u)[ten] has one morpheme slot
+        self.set_curated(self.curated_text().replace(
+            "\tNU\t", "\tNU.EDITED\t"))
+        result = self.exports.handle_webhook(
+            self.payload())
+        self.assertEqual(result.payload["status"], "parked")
+        self.assertEqual(result.payload["code"],
+                         "export_conversion_failed")
+        self.assertTrue(any("slot" in line
+                            for line in result.payload["report"]))
+
+    def test_legacy_slot_mismatch_passes_untouched(self):
+        # P100065 o.3.3 zal[pass]-a / NF.V.PT is a pre-existing corpus
+        # mismatch; an export that does not touch it must submit
+        result = self.exports.handle_webhook(
+            self.payload())
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
 
     def test_duplicate_delivery_is_idempotent(self):
         first = self.exports.handle_webhook(
-            webhook_payload(self.document_id))
+            self.payload())
         second = self.exports.handle_webhook(
-            webhook_payload(self.document_id))
+            self.payload())
         self.assertEqual(second.payload["status"], "duplicate")
         self.assertEqual(second.payload["event_key"],
                          first.payload["event_key"])
@@ -88,9 +118,9 @@ class ExportFlowTests(unittest.TestCase):
 
     def test_new_curation_timestamp_is_a_new_submission(self):
         self.exports.handle_webhook(
-            webhook_payload(self.document_id, timestamp="1000"))
+            self.payload(timestamp="1000"))
         result = self.exports.handle_webhook(
-            webhook_payload(self.document_id, timestamp="2000"))
+            self.payload(timestamp="2000"))
         self.assertEqual(result.payload["status"], "submitted")
         self.assertEqual(len(self.service.ledger.list_submissions()), 2)
 
@@ -110,7 +140,7 @@ class ExportFlowTests(unittest.TestCase):
         self.cdli.conll[100065] = self.cdli.conll[100065].replace(
             "1(u)\t", "2(u)\t", 1)
         result = self.exports.handle_webhook(
-            webhook_payload(self.document_id))
+            self.payload())
         self.assertEqual(result.payload["status"], "parked")
         self.assertEqual(result.payload["code"], "source_conflict")
         self.assertTrue(any("position" in line
@@ -124,7 +154,7 @@ class ExportFlowTests(unittest.TestCase):
         self.cdli.conll[100065] = self.cdli.conll[100065].replace(
             "1(u)[ten]", "1(u)[10]", 1)
         result = self.exports.handle_webhook(
-            webhook_payload(self.document_id))
+            self.payload())
         self.assertEqual(result.payload["status"], "submitted",
                          result.payload)
         provenance = json.loads(
@@ -136,7 +166,7 @@ class ExportFlowTests(unittest.TestCase):
         self.set_curated(
             self.curated_text().replace("CdliId=", "Nothing="))
         result = self.exports.handle_webhook(
-            webhook_payload(self.document_id))
+            self.payload())
         self.assertEqual(result.payload["status"], "parked")
         self.assertEqual(result.payload["code"],
                          "export_conversion_failed")
@@ -145,17 +175,172 @@ class ExportFlowTests(unittest.TestCase):
         self.exports.config.webhook_triggers[
             "linguistic annotation Sumerian"] = ["ANNOTATION_FINISHED"]
         marked = self.curated_text().replace(
-            "\tNU\t", "\tNU.BYANNOTATOR\t", 1)
+            "\tNU\t", "\tNU-BYANNOTATOR\t")
         self.inception.annotations[self.document_id] = marked.encode(
             "utf-8")
-        payload = webhook_payload(self.document_id,
-                                  state="ANNOTATION_FINISHED")
+        payload = self.payload(state="ANNOTATION_FINISHED")
         payload["user"] = "epp-inception"
         result = self.exports.handle_webhook(payload)
         self.assertEqual(result.payload["status"], "submitted")
         conll = (Path(result.payload["reference"]) /
                  "P100065.conll").read_text(encoding="utf-8")
-        self.assertIn("NU.BYANNOTATOR", conll)
+        self.assertIn("NU-BYANNOTATOR", conll)
+
+
+class TsvExportFlowTests(ExportFlowTests):
+    """The whole export flow again, over the TSV transport."""
+
+    document_format = "ctsv3"
+
+    def test_broken_export_is_parked(self):
+        # blank the cdliId cell of the first token
+        self.set_curated(
+            self.curated_text().replace("\to.1.1\t", "\t_\t"))
+        result = self.exports.handle_webhook(
+            self.payload())
+        self.assertEqual(result.payload["status"], "parked")
+        self.assertEqual(result.payload["code"],
+                         "export_conversion_failed")
+
+    def test_document_comments_restored_from_source(self):
+        # TSV cannot carry document comments; a comment added on the
+        # CDLI side after import must survive into the submission
+        # (checksum drift with stable tokenisation, so it submits)
+        comment = "# =P100065 comment kept on the CDLI side"
+        self.cdli.conll[100065] = self.cdli.conll[100065].replace(
+            "\no.1.1\t", f"\n{comment}\no.1.1\t", 1)
+        result = self.exports.handle_webhook(
+            self.payload())
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
+        conll = (Path(result.payload["reference"]) /
+                 "P100065.conll").read_text(encoding="utf-8")
+        self.assertIn(comment, conll)
+
+    @staticmethod
+    def strip_dependency_layer(curated):
+        # what an INCEpTION export of an arc-free CAS looks like: no
+        # #T_RL header and no relation columns
+        lines = []
+        for line in curated.splitlines():
+            if line.startswith("#T_RL="):
+                continue
+            if line and not line.startswith("#"):
+                line = "\t".join(
+                    line.rstrip("\t").split("\t")[:-3]) + "\t"
+            lines.append(line)
+        return "\n".join(lines) + "\n"
+
+    def test_dependency_wipe_is_parked(self):
+        # the source has arcs; an export that lost the whole layer
+        # must not silently wipe HEAD/DEPREL
+        self.set_curated(self.strip_dependency_layer(
+            self.curated_text()))
+        result = self.exports.handle_webhook(self.payload())
+        self.assertEqual(result.payload["status"], "parked")
+        self.assertEqual(result.payload["code"],
+                         "export_conversion_failed")
+        self.assertTrue(any("dependency arc" in line
+                            for line in result.payload["report"]))
+
+    def test_arc_free_document_without_dependency_layer_submits(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        service, inception, _ = make_service(tmp.name,
+                                             document_format="ctsv3")
+        result = service.annotate("P115087", "epp")
+        document_id = int(result.payload["document_id"])
+        inception.annotators[document_id] = [
+            {"user": "epp-inception", "state": "COMPLETE"}]
+        inception.curated[document_id] = self.strip_dependency_layer(
+            inception.curated[document_id].decode("utf-8")
+        ).encode("utf-8")
+        exports = ExportService(
+            config=service.config, aero=service.aero,
+            cdli=service.cdli, ledger=service.ledger,
+            submitter=DirectorySubmitter(Path(tmp.name) / "out"))
+        result = exports.handle_webhook(
+            webhook_payload(document_id, name="P115087.tsv"))
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
+
+    def test_conllu_documents_still_export_after_switchover(self):
+        # a document imported before the ctsv3 switch keeps its
+        # .conllu name; the export transport follows the extension
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        service, inception, _ = make_service(tmp.name,
+                                             document_format="conllu")
+        result = service.annotate("P100065", "epp")
+        document_id = int(result.payload["document_id"])
+        inception.annotators[document_id] = [
+            {"user": "epp-inception", "state": "COMPLETE"}]
+        switched = dataclasses.replace(service.config,
+                                       document_format="ctsv3")
+        exports = ExportService(
+            config=switched, aero=service.aero, cdli=service.cdli,
+            ledger=service.ledger,
+            submitter=DirectorySubmitter(Path(tmp.name) / "out"))
+        result = exports.handle_webhook(
+            webhook_payload(document_id, name="P100065.conllu"))
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
+
+
+class SyntaxRoundTripTests(unittest.TestCase):
+    """Fully syntax-annotated texts through the whole TSV loop."""
+
+    def loop(self, p_number, numeric, edit=None):
+        from inception_bridge import cdli_conll
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        service, inception, cdli = make_service(tmp.name,
+                                                document_format="ctsv3")
+        source = (Path(__file__).parent / "data" / "golden" /
+                  f"{p_number}_syntax.conll").read_text(encoding="utf-8")
+        cdli.conll[numeric] = source
+        result = service.annotate(p_number, "epp")
+        document_id = int(result.payload["document_id"])
+        inception.annotators[document_id] = [
+            {"user": "epp-inception", "state": "COMPLETE"}]
+        if edit:
+            inception.curated[document_id] = edit(
+                inception.curated[document_id].decode("utf-8")
+            ).encode("utf-8")
+        exports = ExportService(
+            config=service.config, aero=service.aero, cdli=service.cdli,
+            ledger=service.ledger,
+            submitter=DirectorySubmitter(Path(tmp.name) / "out"))
+        result = exports.handle_webhook(
+            webhook_payload(document_id, name=f"{p_number}.tsv"))
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
+        submitted = (Path(result.payload["reference"]) /
+                     f"{p_number}.conll").read_text(encoding="utf-8")
+        canonical = cdli_conll.serialize(
+            cdli_conll.parse(source, source=p_number))
+        return submitted, canonical
+
+    def test_untouched_dependency_tree_survives_byte_identical(self):
+        submitted, canonical = self.loop("P115087", 115087)
+        self.assertEqual(submitted, canonical)
+
+    def test_curator_syntax_edits_flow_through(self):
+        def edit(curated):
+            # retarget the obl arc of iti (2-1) from in-la2-e-a (5-1)
+            # to the root (6-1), and soften nsubj:erg to nsubj
+            curated = curated.replace("\tobl\tbasic\t5-1\t",
+                                      "\tobl\tbasic\t6-1\t", 1)
+            return curated.replace("nsubj:erg", "nsubj")
+        submitted, canonical = self.loop("P100065", 100065, edit)
+        changed = [(a, b) for a, b in zip(canonical.splitlines(),
+                                          submitted.splitlines())
+                   if a != b]
+        self.assertEqual(
+            [(a.split("\t")[0], b.split("\t")[4], b.split("\t")[5])
+             for a, b in changed],
+            [("o.2.1", "o.6.1", "obl"), ("o.4.1", "o.5.1", "nsubj")])
+        self.assertIn("# syntax added", submitted)
 
 
 class GitHubSubmitterTests(unittest.TestCase):

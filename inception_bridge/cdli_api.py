@@ -45,13 +45,21 @@ def normalize_p(value: str | int) -> tuple[str, int]:
 
 class CdliClient:
     def __init__(self, base_url: str,
-                 transport: Transport = urllib_transport):
+                 transport: Transport = urllib_transport,
+                 host_header: str | None = None):
+        # The framework serves host-dependent responses, and inside
+        # docker the URL host is a container name it does not know;
+        # host_header carries the vhost name it expects.
         self.base_url = base_url.rstrip("/")
         self.transport = transport
+        self.host_header = host_header
 
     def _get(self, path: str, accept: str) -> tuple[int, bytes]:
+        headers = {"Accept": accept}
+        if self.host_header:
+            headers["Host"] = self.host_header
         return self.transport(
-            "GET", self.base_url + path, {"Accept": accept}, None)
+            "GET", self.base_url + path, headers, None)
 
     def metadata(self, numeric_id: int) -> dict:
         status, payload = self._get(

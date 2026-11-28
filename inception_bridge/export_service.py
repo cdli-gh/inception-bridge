@@ -17,7 +17,7 @@ import hashlib
 import json
 import logging
 
-from . import cdli_conll, convert
+from . import cdli_conll, formats, segm
 from .aero import AeroClient
 from .cdli_api import (ArtifactNotFound, CdliClient, NoInscription,
                        normalize_p)
@@ -106,31 +106,84 @@ class ExportService:
                 f"project {record.project!r} vanished from INCEpTION")
         document_id = payload.get("documentId", record.document_id)
 
+        # The transport follows the document's own extension, so
+        # documents imported before a document_format switch keep
+        # exporting on the format they were imported with.
+        document_name = str(payload.get("documentName")
+                            or payload.get("document") or "")
+        extension = document_name.rsplit(".", 1)[-1]
+        transport = {"conllu": formats.CONLLU,
+                     "tsv": formats.TSV}.get(
+            extension, self.config.document_format)
+
         annotator = str(payload.get("user")
                         or payload.get("annotator") or "")
         if state == "ANNOTATION_FINISHED" and annotator:
-            conllu = self.aero.export_annotation(
-                project["id"], document_id, annotator,
-                fmt=self.config.document_format)
+            exported = self.aero.export_annotation(
+                project["id"], document_id, annotator, fmt=transport)
         else:
-            conllu = self.aero.export_curation(
-                project["id"], document_id,
-                fmt=self.config.document_format)
+            exported = self.aero.export_curation(
+                project["id"], document_id, fmt=transport)
 
         provenance = self._provenance(project, document_id, record,
                                       payload, state)
 
         try:
-            document = convert.from_conllu(conllu, source=canonical)
-            candidate = cdli_conll.serialize(document)
+            document = formats.parse_export(
+                exported, transport, text_id=canonical,
+                source=canonical)
         except cdli_conll.ConversionError as err:
             return self._park(event_key, canonical, record, document_id,
                               "export_conversion_failed",
                               [f"line {i.line_no}: {i.message}"
                                for i in err.issues], provenance)
 
-        conflicts = self._reconcile(canonical, numeric, record,
-                                    document, provenance)
+        current, current_doc, fetch_conflicts = self._current_source(
+            canonical, numeric)
+        if fetch_conflicts:
+            return self._park(event_key, canonical, record, document_id,
+                              "source_conflict", fetch_conflicts,
+                              provenance)
+
+        if transport == formats.TSV:
+            source_has_arcs = any(t.head != "_"
+                                  for t in current_doc.tokens)
+            export_has_arcs = any(t.head != "_"
+                                  for t in document.tokens)
+            if source_has_arcs and not export_has_arcs:
+                return self._park(
+                    event_key, canonical, record, document_id,
+                    "export_conversion_failed",
+                    ["every dependency arc vanished from the export "
+                     "although the CDLI source has some; refusing to "
+                     "wipe HEAD/DEPREL (was the Dependency layer "
+                     "removed from the project? see docs/LAYERS.md)"],
+                    provenance)
+
+        slot_issues = segm.validate_slots(
+            document, baseline=self._annotation_baseline(current_doc))
+        if slot_issues:
+            report = [issue.message for issue in slot_issues]
+            drifted = hashlib.sha256(
+                current.encode("utf-8")).hexdigest() \
+                != record.source_checksum
+            if drifted:
+                report.append(
+                    "note: the CDLI source changed since import, so "
+                    "some mismatches may come from upstream edits "
+                    "rather than annotation")
+            return self._park(event_key, canonical, record, document_id,
+                              "export_conversion_failed", report,
+                              provenance)
+
+        # Document-level comments do not travel through INCEpTION;
+        # restore them from the current source of record.
+        if not document.extra_comments and current_doc is not None:
+            document.extra_comments = list(current_doc.extra_comments)
+        candidate = cdli_conll.serialize(document)
+
+        conflicts = self._reconcile(record, document, current,
+                                    current_doc, provenance)
         if conflicts:
             return self._park(event_key, canonical, record, document_id,
                               "source_conflict", conflicts, provenance)
@@ -191,32 +244,56 @@ class ExportService:
             "source_drift": False,
         }
 
-    def _reconcile(self, canonical, numeric, record, document,
+    def _current_source(self, canonical, numeric):
+        """(text, Document, conflicts) for the current CDLI source.
+
+        A vanished or unparseable source is a conflict; the document
+        parks rather than submitting over it.
+        """
+        try:
+            current, _ = fetch_source(self.cdli, canonical, numeric)
+        except (ArtifactNotFound, NoInscription):
+            return None, None, [
+                f"{canonical} no longer has an inscription on CDLI"]
+        except cdli_conll.ConversionError as err:
+            return None, None, [
+                f"current CDLI source no longer converts: {err}"]
+        try:
+            current_doc = cdli_conll.parse(current, source=canonical)
+        except cdli_conll.ConversionError as err:
+            return None, None, [
+                f"current CDLI source no longer parses: {err}"]
+        return current, current_doc, []
+
+    @staticmethod
+    def _annotation_baseline(current_doc) -> dict | None:
+        """cdli_id -> (segm, xpos) of the current source, so the slot
+        check only gates annotations the round trip actually changed
+        (legacy mismatches pass through untouched, see the corpus
+        numbers in docs/CONVENTIONS.md)."""
+        if current_doc is None:
+            return None
+        return {token.cdli_id: (token.segm, token.xpos)
+                for token in current_doc.tokens}
+
+    def _reconcile(self, record, document, current, current_doc,
                    provenance) -> list[str]:
         """Compare against the current CDLI source; [] means clean.
 
         Checksum unchanged: clean. Changed but same tokenisation
         (word IDs + forms): clean, flagged as drift for reviewers.
-        Different tokenisation or vanished source: conflict, parked.
+        Different tokenisation: conflict, parked.
         """
-        try:
-            current, _ = fetch_source(self.cdli, canonical, numeric)
-        except (ArtifactNotFound, NoInscription):
-            return [f"{canonical} no longer has an inscription on CDLI"]
-        except cdli_conll.ConversionError as err:
-            return [f"current CDLI source no longer converts: {err}"]
-
         checksum = hashlib.sha256(current.encode("utf-8")).hexdigest()
         if checksum == record.source_checksum:
             return []
 
-        current_doc = cdli_conll.parse(current, source=canonical)
         ours = [(t.cdli_id, t.form) for t in document.tokens]
         theirs = [(t.cdli_id, t.form) for t in current_doc.tokens]
         if ours == theirs:
             provenance["source_drift"] = True
             log.info("source drift for %s with stable tokenisation",
-                     canonical)
+                     record.p_number)
             return []
 
         conflicts = [

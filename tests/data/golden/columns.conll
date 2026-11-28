@@ -1,0 +1,10 @@
+#new_text=P900002
+# ID	FORM	SEGM	XPOSTAG	HEAD	DEPREL	MISC
+o.col1.1.1	1(u)	1(u)[ten]	NU	_	_	_
+o.col1.1.2	udu	udu[sheep]	N	_	_	_
+o.col1.2.1	ki	ki[place]	N	_	_	_
+o.col2.1.1	2(u)	2(u)[ten]	NU	_	_	_
+o.col2.1.2	masz2	masz[goat]	N	_	_	_
+t.1.1	dub	dub[tablet]	N	_	_	_
+b.b1.1.1	mu	mu[year]	N	_	_	_
+l.1.1	kiszib3	kiszib[seal]	N	_	_	_

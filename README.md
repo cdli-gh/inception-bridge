@@ -1,22 +1,28 @@
 # inception-bridge
 
-Bridge between CDLI and INCEpTION: texts in (CDLI-CoNLL -> CoNLL-U,
-imported via the remote API) and annotations out (CoNLL-U export ->
-CDLI-CoNLL -> submission queue).
+Bridge between CDLI and INCEpTION: texts in (CDLI-CoNLL -> WebAnno
+TSV 3.3, imported via the remote API) and annotations out (TSV export
+-> CDLI-CoNLL -> submission queue). CDLI-CoNLL stays canonical at
+both boundaries; inside INCEpTION every canonical dimension (SEGM,
+XPOS, MISC, dependencies) is an editable, curatable layer.
 
-Current state: all four development phases of `docs/PLAN.md` are
-implemented: conversion layer (Phase 1), import-path service (Phase 2),
-CDLI-side button (Phase 3, in the CakePHP app) and export path
-(Phase 4: webhook, reconciliation, submission). Next is Phase 5, the
-pilot. Texts without a stored annotation are tokenised from ATF into a
-skeleton on import, so annotation can start from a bare
-transliteration.
+Current state: conversion layer (Phase 1), import-path service
+(Phase 2), CDLI-side button (Phase 3, in the CakePHP app), export
+path (Phase 4: webhook, reconciliation, submission) and the WebAnno
+TSV transport (Phase 6, `"document_format": "ctsv3"`) are
+implemented; the legacy CoNLL-U transport (`"conllu"`) stays
+available until the TSV pilot (Phase 5) is stable. Texts without a
+stored annotation are tokenised from ATF into a skeleton on import,
+so annotation can start from a bare transliteration.
 
 - `docs/CONVENTIONS.md` - the normative format contract (read first)
+- `docs/LAYERS.md` - the INCEpTION project layer configuration the
+  TSV transport binds to
 - `docs/PLAN.md` - phased development plan, with amendments
 - `inception_bridge/` - stdlib-only Python package (>= 3.10):
-  conversion (`cdli_conll`, `convert`, `projection`) and the service
-  (`service`, `server`, `aero`, `cdli_api`, `ledger`, `config`)
+  conversion (`cdli_conll`, `webanno_tsv`, `segm`, `convert`,
+  `projection`, `formats`) and the service (`service`, `server`,
+  `aero`, `cdli_api`, `ledger`, `config`)
 - `config.example.json`, `users.example.tsv` - bridge configuration;
   secrets come from the environment, never the file
 - `tests/` - unit, golden round-trip, and real-HTTP end-to-end tests
@@ -59,14 +65,19 @@ default, or GitHub pull requests with `"submission": {"kind":
 ## Conversion usage
 
 ```sh
-# convert for INCEpTION import
-python3 -m inception_bridge to-conllu P100065.conll
+# validate CDLI-CoNLL outside INCEpTION: structure (columns, word
+# IDs, HEAD references), SEGM/XPOSTAG slot alignment, and arcs
+# crossing SentB=Y sentence boundaries
+python3 -m inception_bridge check *.conll
 
-# convert an INCEpTION export back
-python3 -m inception_bridge from-conllu P100065.conllu
+# convert for INCEpTION import (TSV transport, or to-conllu)
+python3 -m inception_bridge to-tsv P100065.conll
+
+# convert an INCEpTION export back (text ID from the file name)
+python3 -m inception_bridge from-tsv P100065.tsv
 
 # verify a file survives the loop byte-identically
-python3 -m inception_bridge roundtrip P100065.conll
+python3 -m inception_bridge roundtrip --format ctsv3 P100065.conll
 
 # run the tests
 python3 -m unittest discover -s tests
@@ -75,11 +86,12 @@ python3 -m unittest discover -s tests
 As a library:
 
 ```python
-from inception_bridge import parse, serialize, to_conllu, from_conllu
+from inception_bridge import parse, serialize, to_tsv, from_tsv
 
 doc = parse(cdli_conll_text, source="P100065")
-conllu = to_conllu(doc)                  # to INCEpTION
-doc2 = from_conllu(exported_conllu)      # back from INCEpTION
+tsv = to_tsv(doc)                        # to INCEpTION
+doc2 = from_tsv(exported_tsv, "P100065")  # back from INCEpTION
+doc2.extra_comments = doc.extra_comments  # comments do not ride TSV
 assert serialize(doc2) == serialize(doc)
 ```
 

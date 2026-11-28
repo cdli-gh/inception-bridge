@@ -41,7 +41,8 @@ def build_service(config: BridgeConfig) -> BridgeService:
         aero=AeroClient(config.inception_url, config.inception_username,
                         config.inception_password,
                         config.deep_link_template),
-        cdli=CdliClient(config.cdli_url),
+        cdli=CdliClient(config.cdli_url,
+                        host_header=config.cdli_host_header),
         ledger=Ledger(config.ledger_file))
 
 

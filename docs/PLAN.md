@@ -214,11 +214,55 @@ checks); evidence-based go/no-go on a native CDLI-CoNLL format plugin.
 Exit: pilot texts merged through the full loop; format-plugin decision
 notes.
 
+## Phase 6: WebAnno TSV transport (schema v1) - CODE DONE
+
+Decided 2026-08-01 after the Augsburg meeting (see
+docs/CONVENTIONS.md, Decisions): transport switches from CoNLL-U to
+WebAnno TSV 3.3 so SEGM, XPOS and MISC become editable, curatable
+layer features instead of invisible MISC attributes. Storage stays
+CDLI-CoNLL; no layer decomposition of SEGM; Commodity/Predicate/
+SemArg deferred.
+
+- [x] `webanno_tsv.py`: TSV 3.3 writer and reader (line-anchored
+      sentences, `webanno.custom.CDLIWord` span layer, built-in
+      Lemma/POS as derived projections, Dependency with root
+      self-loop and cross-sentence arcs, reserved-character
+      escaping, UTF-16 offsets). Reader keys on `cdliId`, ignores
+      unknown layers, and fails loudly on stacked, multi-token and
+      sub-token annotations.
+- [x] `segm.py`: SEGM unit segmentation, derived cf/gw/sense, and
+      the export-time slot-count check. The check gates only tokens
+      the round trip changed: a corpus scan (47k annotated tokens)
+      showed about 3% pre-existing mismatches, dominated by
+      zero-exponent labels (`NF`), which must keep round-tripping
+      untouched.
+- [x] `formats.py` dispatch behind the existing `document_format`
+      switch (`ctsv3` / `conllu`); the CoNLL-U path stays alive
+      until the TSV pilot is stable. Documents import as
+      `P######.tsv`.
+- [x] Export path: document comments restored from the current CDLI
+      source (TSV cannot carry them), slot check before
+      reconciliation, everything else unchanged (ledger, webhook,
+      idempotency, parking, submitters).
+- [x] Golden corpus extended (damaged, multi-column, near-empty,
+      Akkadian, reserved characters, literary cross-line heads) and
+      both transports round-trip byte-identically over all of it.
+- [ ] Project layer configuration applied and templated
+      (docs/LAYERS.md), pilot documents re-imported as TSV, CAS JSON
+      one-off diagnostic.
+
+Exit: pilot annotates SEGM/XPOS as layer features in the browser and
+a curated TSV export lands in the submission queue unchanged except
+for the edits.
+
 ## Deferred / follow-on
 
 OIDC (retires the mapping table), ingest API (one adapter swap), format
 plugin (only if XPOS-as-string editing hurts), lightweight editor
-(separate plan), project moves (admin script via AERO).
+(separate plan), project moves (admin script via AERO), retiring the
+CoNLL-U transport after the TSV pilot, zero-exponent label allowlist
+for the slot check if strict checking of unedited tokens is ever
+wanted.
 
 ## Risks
 

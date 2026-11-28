@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "inception-bridge"
 version = "0.1.0"
-description = "CDLI <-> INCEpTION bridge: CDLI-CoNLL / CoNLL-U conversion and (soon) the import/export service"
+description = "CDLI <-> INCEpTION bridge: CDLI-CoNLL / WebAnno TSV conversion and the import/export service"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 
