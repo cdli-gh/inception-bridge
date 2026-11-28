@@ -30,10 +30,16 @@ def document_name(p_number: str, document_format: str) -> str:
     return f"{p_number}.{EXTENSIONS[check(document_format)]}"
 
 
-def render(doc: Document, document_format: str) -> str:
-    """The import payload for INCEpTION in the configured transport."""
+def render(doc: Document, document_format: str,
+           layer_schema: int = webanno_tsv.SCHEMA_OF_THE_WHOLE_WORD
+           ) -> str:
+    """The import payload for INCEpTION in the configured transport.
+
+    ``layer_schema`` 2 writes the word in parts (lemma, bearer,
+    morphology, part of speech, labels); only the TSV transport has it.
+    """
     if check(document_format) == TSV:
-        return webanno_tsv.to_tsv(doc)
+        return webanno_tsv.to_tsv(doc, layer_schema)
     return convert.to_conllu(doc)
 
 

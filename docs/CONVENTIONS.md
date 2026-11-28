@@ -153,6 +153,35 @@ by field:
   text changed with the same words, and parked as `source_conflict`
   when the words changed.
 
+## Passes, the automated line, roles (schema v2)
+
+- A text is sent for one pass (`POST /annotate` with `pass`), into the
+  project `routing_of_the_passes` names for its language, written in
+  parts (docs/LAYERS.md). A text is open in one pass at a time:
+  `open_in_another_pass` until its export is submitted.
+- Only the fields of the pass are read back (`passes.py`). A change in
+  another field is left out and listed in the provenance
+  (`changes_left_out_of_the_pass`). The quantities pass reads back
+  only arcs labelled `nummod` or `total`.
+- At export the layers of the pass leave the `#automated annotation`
+  line. A line naming no layer stands for every layer: lemma, POS,
+  morph, quantities, syntax, roles.
+- Roles pass: the roles the site's rules give (`POST /inception/rules`)
+  are shown in INCEpTION. At export `Role=` and `Frame=` are kept only
+  where the person changed the value and the rules, asked again on the
+  exported annotation, give something else (`roles_and_frames.py`).
+- Delivery (`"submission": {"kind": "cdli"}`): the result goes to the
+  site's `POST /inception/submissions` as one update waiting for
+  review. A refusal by the site parks the text as `delivery_refused`.
+- Webhook: INCEpTION 42.2 sends `documentState` on the topic
+  DOCUMENT_STATE and names no user; with one finished annotator the
+  bridge exports that person's work, with several it waits for the
+  curation. A message of the topic ANNOTATION_STATE (`annotationState`,
+  `annotationUser`) counts as the state `ANNOTATOR_FINISHED`, a
+  trigger only where `webhook_triggers` names it. The field names come
+  from INCEpTION's own classes; a real message was not seen yet,
+  because a state set through the remote API sends none.
+
 ## SEGM unit segmentation (normative for the slot check and cf/gw/sense)
 
 Top-level hyphens separate units; a bracket group belongs to the

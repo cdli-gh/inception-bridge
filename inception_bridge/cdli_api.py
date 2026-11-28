@@ -46,13 +46,48 @@ def normalize_p(value: str | int) -> tuple[str, int]:
 class CdliClient:
     def __init__(self, base_url: str,
                  transport: Transport = urllib_transport,
-                 host_header: str | None = None):
+                 host_header: str | None = None,
+                 api_key: str | None = None):
         # The framework serves host-dependent responses, and inside
         # docker the URL host is a container name it does not know;
         # host_header carries the vhost name it expects.
         self.base_url = base_url.rstrip("/")
         self.transport = transport
         self.host_header = host_header
+        # The key the site and the bridge share; the site asks for it
+        # on every address under /inception/.
+        self.api_key = api_key
+
+    def post_json(self, path: str, data: dict) -> tuple[int, dict]:
+        """POST to one of the site's /inception/ addresses; the status
+        and the JSON answer (empty when the answer is no JSON)."""
+        headers = {"Accept": "application/json",
+                   "Content-Type": "application/json"}
+        if self.host_header:
+            headers["Host"] = self.host_header
+        if self.api_key:
+            headers["X-Api-Key"] = self.api_key
+        status, payload = self.transport(
+            "POST", self.base_url + path, headers,
+            json.dumps(data, ensure_ascii=False).encode("utf-8"))
+        try:
+            answer = json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            answer = {}
+        return status, answer if isinstance(answer, dict) else {}
+
+    def rules(self, annotation: str, language: str) -> list[dict]:
+        """What the site's role and frame rules give on an annotation:
+        ``{"word", "role", "frame", "triggered_by"}`` for each word
+        concerned. The site writes nothing."""
+        status, answer = self.post_json(
+            "/inception/rules",
+            {"annotation": annotation, "language": language})
+        if status != 200 or not isinstance(answer.get("words"), list):
+            raise TransportError(
+                f"CDLI rules returned {status}: "
+                f"{answer.get('code') or answer.get('message') or ''}")
+        return answer["words"]
 
     def _get(self, path: str, accept: str) -> tuple[int, bytes]:
         headers = {"Accept": accept}

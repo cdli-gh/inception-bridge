@@ -68,6 +68,54 @@ class Submitter(Protocol):
         """Deliver the bundle; return a reference (URL or path)."""
 
 
+class DeliveryRefused(Exception):
+    """The site answered a delivery with a refusal of its own (an
+    annotator without an author record, an annotation its checker
+    turns down): trying again would change nothing."""
+
+    def __init__(self, code: str, message: str):
+        self.code = code
+        self.message = message
+        super().__init__(f"{code}: {message}")
+
+
+class CdliSubmitter:
+    """Delivers into the review queue of the CDLI site: one update of
+    the text's annotation, waiting for review, credited to the
+    annotators, with the merge report for the reviewer."""
+
+    ADDRESS = "/inception/submissions"
+    REFERENCE_OF_AN_UNCHANGED_ANNOTATION = "unchanged"
+
+    def __init__(self, cdli):
+        self.cdli = cdli
+
+    def submit(self, bundle: SubmissionBundle) -> str:
+        status, answer = self.cdli.post_json(self.ADDRESS, {
+            "p_number": bundle.p_number,
+            "pass": bundle.provenance.get("pass"),
+            "annotation": bundle.cdli_conll,
+            "event_key": bundle.event_key,
+            "annotators": [
+                {"cdli_user": annotator.get("cdli_user"),
+                 "inception_user": annotator.get("inception_user")}
+                for annotator in bundle.provenance.get("annotators", [])],
+            "provenance": bundle.provenance,
+        })
+        if status in (200, 201):
+            if answer.get("status") == "unchanged":
+                return self.REFERENCE_OF_AN_UNCHANGED_ANNOTATION
+            return str(answer.get("url") or answer.get("path") or "")
+        if 400 <= status < 500:
+            raise DeliveryRefused(
+                str(answer.get("code") or status),
+                str(answer.get("message") or "the site refused the "
+                    "delivery"))
+        raise TransportError(
+            f"CDLI {self.ADDRESS} returned {status}: "
+            f"{answer.get('code') or answer.get('message') or ''}")
+
+
 class DirectorySubmitter:
     def __init__(self, directory: str | Path):
         self.directory = Path(directory)

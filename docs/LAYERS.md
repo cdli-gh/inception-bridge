@@ -61,3 +61,57 @@ Create under Project Settings > Layers:
       re-import).
 - [ ] One-off diagnostic: export the same document as UIMA CAS JSON
       and diff against the TSV to see what TSV drops.
+
+# Layer schema v2: the word in parts, one project per pass
+
+Projects of schema v2 are made from the versioned templates by the
+bridge itself; nobody clicks layers together:
+
+```sh
+export INCEPTION_PROJECT_MANAGERS="first-account,second-account"
+export INCEPTION_LOOKUP_KEY="<the key the site and the bridge share>"
+python3 -m inception_bridge project-archive \
+  project-template/sumerian---default.json -o project.zip \
+  --pass words --lookup https://<site>/inception/lookup
+```
+
+`--pass` is one of words, quantities, morphology, syntax, roles
+(`inception_bridge/passes.py`); `--parts` in its place makes a project
+with every field open. The project is named after the language of the
+template and the pass ("Sumerian - words").
+
+## What the INCEpTION instance needs
+
+- `annotation.feature-support.lookup.enabled=true` in
+  `settings.properties`. Without it INCEpTION takes a project with
+  lookup fields, answers 200, and drops those fields; the first
+  document then fails ("does not contain a feature called [bearer]").
+  Tried on 42.2, 28 Nov 2026.
+- For the export: a webhook on the topic `DOCUMENT_STATE`
+  (`webhooks.globalHooks[0].url`, `.topics[0]`, `.enabled`).
+
+## Layers
+
+- `webanno.custom.CDLIComputed` (span, single token, read-only):
+  `cdliId`. The reader takes the identity of a word from the words as
+  the ledger sent them; this layer shows it.
+- `webanno.custom.CDLIWord` (span, single token): `lemma` (entry and
+  sense as one pair, `dab[seize//take_charge_of]`; for a name its
+  key), `bearer`, `morph` (`~` stands for the lemma), `pos`, `labels`
+  (`~` stands for the part of speech), `lang`, `sentStart`, `person`,
+  `role`, `frame`, `misc` (MISC items with no field of their own).
+  `lemma`, `bearer` and `person` are lookup lists when `--lookup` is
+  given, typed fields otherwise.
+- In the project of a pass the fields of the other passes are
+  switched off and left out of the labels. INCEpTION still exports
+  them; the bridge reads back the fields of the pass only.
+- Dependency can be edited in the syntax and quantities passes and is
+  read-only in the others. The built-in Lemma and POS layers are
+  read-only and show what the pass cannot edit.
+- Chunk, Coreference, NamedEntity, SurfaceForm, SofaChange,
+  MorphologicalFeatures, SemPred and SemArg are switched off.
+
+A word whose SEGM does not parse goes whole into `morph`, with no `~`
+and no lemma, and comes back as it went. A word whose SEGM parses but
+whose slots and labels differ in number has its lemma in `lemma` and
+its whole XPOSTAG in `labels`.

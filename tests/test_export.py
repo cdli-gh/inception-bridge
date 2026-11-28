@@ -334,6 +334,77 @@ class MergeWithTheSiteTests(ExportFlowFixture, unittest.TestCase):
         self.assertNotIn("merge", provenance)
 
 
+class MessagesOfInception42Tests(ExportFlowFixture, unittest.TestCase):
+    """Webhook messages with the fields INCEpTION 42.2 sends (read
+    from its classes DocumentStateChangeMessage and
+    AnnotationStateChangeMessage)."""
+
+    def setUp(self):
+        super().setUp()
+        self.service.config.webhook_triggers = {
+            "default": ["ANNOTATION_FINISHED"]}
+        self.inception.annotations[self.document_id] = \
+            self.inception.curated[self.document_id]
+        self.inception.annotators[self.document_id] = [
+            {"user": "epp-inception", "state": "COMPLETE",
+             "timestamp": None}]
+
+    def message_of_the_document(self, state="ANNOTATION_FINISHED"):
+        return {"timestamp": 1764356400000, "projectId": 1,
+                "projectName": "linguistic annotation Sumerian",
+                "documentId": self.document_id,
+                "documentName": "P100065.conllu",
+                "documentPreviousState": "ANNOTATION_IN_PROGRESS",
+                "documentState": state}
+
+    def message_of_one_annotator(self, state="FINISHED"):
+        return {"timestamp": 1764356400000, "projectId": 1,
+                "projectName": "linguistic annotation Sumerian",
+                "documentId": self.document_id,
+                "documentName": "P100065.conllu",
+                "user": "epp-inception",
+                "annotationUser": "epp-inception",
+                "annotationPreviousState": "IN_PROGRESS",
+                "annotationState": state}
+
+    def test_document_finished_by_its_one_annotator_is_exported(self):
+        result = self.exports.handle_webhook(
+            self.message_of_the_document())
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
+        self.assertTrue(any(
+            call.endswith(f"/documents/{self.document_id}"
+                          "/annotations/epp-inception?format=conllu")
+            for call in self.inception.calls))
+
+    def test_document_finished_by_two_annotators_waits(self):
+        self.inception.annotators[self.document_id].append(
+            {"user": "second", "state": "COMPLETE", "timestamp": None})
+        result = self.exports.handle_webhook(
+            self.message_of_the_document())
+        self.assertEqual(result.payload["status"], "ignored")
+        self.assertIn("2 annotators", result.payload["reason"])
+
+    def test_message_of_one_annotator_is_not_a_second_trigger(self):
+        result = self.exports.handle_webhook(
+            self.message_of_one_annotator())
+        self.assertEqual(result.payload["status"], "ignored")
+        self.assertEqual(result.payload["reason"], "ANNOTATOR_FINISHED")
+
+    def test_message_of_one_annotator_can_be_the_trigger(self):
+        self.service.config.webhook_triggers = {
+            "default": ["ANNOTATOR_FINISHED"]}
+        result = self.exports.handle_webhook(
+            self.message_of_one_annotator())
+        self.assertEqual(result.payload["status"], "submitted",
+                         result.payload)
+
+    def test_annotator_still_at_work_triggers_nothing(self):
+        result = self.exports.handle_webhook(
+            self.message_of_one_annotator(state="IN_PROGRESS"))
+        self.assertEqual(result.payload["status"], "ignored")
+
+
 class TsvMergeWithTheSiteTests(MergeWithTheSiteTests):
     document_format = "ctsv3"
 

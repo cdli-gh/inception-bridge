@@ -309,6 +309,17 @@ class FieldsOfThePassTests(unittest.TestCase):
                       outcome.changes_left_out_of_the_pass[0])
         self.assertEqual(outcome.values_removed_in_inception, [])
 
+    def test_lemma_of_a_word_whose_labels_do_not_split(self):
+        # zal[pass]-a has two slots and three labels: SEGM is merged by
+        # parts, XPOSTAG whole, so a words pass can still give a lemma
+        inception = changed(TEXT_AT_IMPORT, ("zal[pass]-a", "zal[flow]-a"))
+        outcome = merge(document(TEXT_AT_IMPORT), document(inception),
+                        document(TEXT_AT_IMPORT),
+                        fields_read_back=self.words_pass)
+        self.assertIn("zal[flow]-a\tNF.V.PT",
+                      row_of(outcome.document, "r.3.2"))
+        self.assertEqual(outcome.changes_left_out_of_the_pass, [])
+
     def test_misc_key_outside_the_pass_is_not_taken(self):
         inception = changed(
             TEXT_AT_IMPORT,

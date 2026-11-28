@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS imports (
     base_document TEXT,
     preannotated_document TEXT,
     base_recorded_late INTEGER NOT NULL DEFAULT 0,
+    annotation_pass TEXT,
+    language_key TEXT,
     UNIQUE (p_number, project)
 );
 
@@ -57,6 +59,8 @@ _COLUMNS_ADDED_TO_IMPORTS = {
     "base_document": "TEXT",
     "preannotated_document": "TEXT",
     "base_recorded_late": "INTEGER NOT NULL DEFAULT 0",
+    "annotation_pass": "TEXT",
+    "language_key": "TEXT",
 }
 
 
@@ -89,6 +93,12 @@ class ImportRecord:
     # True when the record was made for a document INCEpTION already
     # held: the base is then the CDLI text of that later moment.
     base_recorded_late: bool = False
+    # The name of the pass the text was sent for; None for a document
+    # sent with every field open.
+    annotation_pass: str | None = None
+    # The language key the text was routed by (sux, akkadian ...); the
+    # site's rules are asked with it.
+    language_key: str | None = None
 
 
 class Ledger:
@@ -124,8 +134,8 @@ class Ledger:
                 "INSERT INTO imports (p_number, project, document_id,"
                 " source_checksum, cdli_user, inception_user, imported_at,"
                 " source_kind, base_document, preannotated_document,"
-                " base_recorded_late)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " base_recorded_late, annotation_pass, language_key)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (p_number, project) DO UPDATE SET"
                 " document_id = excluded.document_id,"
                 " source_checksum = excluded.source_checksum,"
@@ -135,12 +145,15 @@ class Ledger:
                 " source_kind = excluded.source_kind,"
                 " base_document = excluded.base_document,"
                 " preannotated_document = excluded.preannotated_document,"
-                " base_recorded_late = excluded.base_recorded_late",
+                " base_recorded_late = excluded.base_recorded_late,"
+                " annotation_pass = excluded.annotation_pass,"
+                " language_key = excluded.language_key",
                 (rec.p_number, rec.project, rec.document_id,
                  rec.source_checksum, rec.cdli_user, rec.inception_user,
                  rec.imported_at, rec.source_kind, rec.base_document,
                  rec.preannotated_document,
-                 1 if rec.base_recorded_late else 0))
+                 1 if rec.base_recorded_late else 0,
+                 rec.annotation_pass, rec.language_key))
 
     def find(self, p_number: str,
              project: str | None = None) -> ImportRecord | None:
@@ -156,6 +169,18 @@ class Ledger:
                 query + " ORDER BY imported_at DESC, id DESC LIMIT 1",
                 parameters).fetchone()
         return self._to_record(row) if row else None
+
+    def is_still_open(self, record: ImportRecord) -> bool:
+        """True while the import has not been submitted since it was
+        made: the text is still being worked on in that project."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM submissions WHERE p_number = ?"
+                " AND project = ? AND status = 'submitted'"
+                " AND created_at >= ? LIMIT 1",
+                (record.p_number, record.project,
+                 record.imported_at)).fetchone()
+        return row is None
 
     def imports_of(self, p_number: str) -> list[ImportRecord]:
         """Every import of a text, one per project, latest first."""
@@ -244,7 +269,9 @@ class Ledger:
             source_kind=row["source_kind"],
             base_document=row["base_document"],
             preannotated_document=row["preannotated_document"],
-            base_recorded_late=bool(row["base_recorded_late"]))
+            base_recorded_late=bool(row["base_recorded_late"]),
+            annotation_pass=row["annotation_pass"],
+            language_key=row["language_key"])
 
 
 def utcnow() -> str:

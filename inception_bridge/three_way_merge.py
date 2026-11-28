@@ -172,11 +172,13 @@ def _shown(value) -> str:
 class _WordMerge:
     def __init__(self, base: Token, inception: Token, site: Token,
                  fields_read_back: frozenset[str] | None,
-                 annotation_was_deleted: bool):
+                 annotation_was_deleted: bool,
+                 relations_read_back: frozenset[str] | None = None):
         self.base = base
         self.inception = inception
         self.site = site
         self.fields_read_back = fields_read_back
+        self.relations_read_back = relations_read_back
         self.annotation_was_deleted = annotation_was_deleted
         self.outcome = MergeOutcome()
 
@@ -212,11 +214,23 @@ class _WordMerge:
         return inception_value
 
     def analysis_by_parts(self) -> tuple[str, str] | None:
+        """(SEGM, XPOSTAG) merged part by part, or None when the word
+        splits in no way in all three versions.
+
+        A word whose SEGM splits while its slots and labels differ in
+        number is merged by parts on SEGM, and whole on XPOSTAG.
+        """
+        versions = (self.base, self.inception, self.site)
         parts_of_the_versions = [
-            split_word(token.segm, token.xpos)
-            for token in (self.base, self.inception, self.site)]
-        if any(parts is None for parts in parts_of_the_versions):
-            return None
+            split_word(token.segm, token.xpos) for token in versions]
+        xpostag_in_parts = all(
+            parts is not None for parts in parts_of_the_versions)
+        if not xpostag_in_parts:
+            parts_of_the_versions = [
+                split_word(token.segm, EMPTY_COLUMN)
+                for token in versions]
+            if any(parts is None for parts in parts_of_the_versions):
+                return None
         base, inception, site = parts_of_the_versions
 
         def lemma_of(parts: WordParts) -> tuple[str, str]:
@@ -239,10 +253,16 @@ class _WordMerge:
                 site.morphology),
             part_of_speech=self.merged_value(
                 PART_OF_SPEECH, base.part_of_speech,
-                inception.part_of_speech, site.part_of_speech),
+                inception.part_of_speech, site.part_of_speech)
+            if xpostag_in_parts else "",
             labels=self.merged_value(
-                LABELS, base.labels, inception.labels, site.labels))
+                LABELS, base.labels, inception.labels, site.labels)
+            if xpostag_in_parts else "")
         assembled = assemble_word(merged)
+        if assembled is not None and not xpostag_in_parts:
+            assembled = (assembled[0], self.whole_column(
+                WHOLE_XPOSTAG, FIELDS_INSIDE_XPOSTAG, self.base.xpos,
+                self.inception.xpos, self.site.xpos))
         outcome_of_the_parts = self.outcome
         self.outcome = outcome_before_the_parts
         if assembled is not None:
@@ -294,12 +314,18 @@ class _WordMerge:
                 self.whole_column(
                     WHOLE_XPOSTAG, FIELDS_INSIDE_XPOSTAG, self.base.xpos,
                     self.inception.xpos, self.site.xpos))
+        arc_is_read_back = None
+        if self.relations_read_back is not None \
+                and _is_read_back(HEAD_AND_RELATION, self.fields_read_back):
+            arc_is_read_back = bool(self.relations_read_back.intersection(
+                (self.base.deprel, self.inception.deprel)))
         head, relation = self.merged_value(
             HEAD_AND_RELATION,
             (self.base.head, self.base.deprel),
             (self.inception.head, self.inception.deprel),
             (self.site.head, self.site.deprel),
-            absent=(EMPTY_COLUMN, EMPTY_COLUMN))
+            absent=(EMPTY_COLUMN, EMPTY_COLUMN),
+            read_back=arc_is_read_back)
         return Token(
             cdli_id=self.site.cdli_id, form=self.site.form,
             segm=analysis[0], xpos=analysis[1], head=head,
@@ -320,12 +346,16 @@ def _add_counts_and_lists(outcome: MergeOutcome,
 
 
 def merge(base: Document, inception: Document, site: Document,
-          fields_read_back: frozenset[str] | None = None) -> MergeOutcome:
+          fields_read_back: frozenset[str] | None = None,
+          relations_read_back: frozenset[str] | None = None
+          ) -> MergeOutcome:
     """Merge the INCEpTION export into the site's text.
 
     ``fields_read_back`` names the fields of the pass; None reads every
     field back. A MISC key is named ``misc:Key``; ``misc`` alone names
-    every key.
+    every key. ``relations_read_back`` narrows the arcs read back to
+    those carrying one of the relations, before or after the work in
+    INCEpTION.
 
     When the export does not hold the words that were sent,
     ``words_not_as_sent`` says so and no document is made.
@@ -375,7 +405,8 @@ def merge(base: Document, inception: Document, site: Document,
         merge_of_the_word = _WordMerge(
             base_token, inception_token, site_token, fields_read_back,
             annotation_was_deleted=site_token.cdli_id
-            in inception.words_without_annotation)
+            in inception.words_without_annotation,
+            relations_read_back=relations_read_back)
         merged_tokens.append(merge_of_the_word.merged_token())
         _add_counts_and_lists(outcome, merge_of_the_word.outcome)
 

@@ -13,13 +13,15 @@ import hashlib
 import logging
 from dataclasses import dataclass, field
 
-from . import atf_skeleton, cdli_conll, formats
+from . import (atf_skeleton, cdli_conll, formats, roles_and_frames,
+               webanno_tsv)
 from .aero import AeroClient
 from .cdli_api import (ArtifactNotFound, CdliClient, NoAnnotation,
                        NoInscription, atf_language, languages_of,
                        normalize_p)
 from .config import BridgeConfig
 from .ledger import ImportRecord, Ledger, utcnow
+from .passes import PASSES, ROLES
 from .transport import TransportError
 
 log = logging.getLogger("bridge.service")
@@ -66,19 +68,28 @@ class BridgeService:
 
     # -- routing -----------------------------------------------------
 
-    def route(self, metadata: dict) -> tuple[str | None, list[str]]:
+    def routing_of(self, annotation_pass: str | None) -> dict[str, str]:
+        """Language key -> project, for a pass or for documents sent
+        with every field open."""
+        if annotation_pass is None:
+            return self.config.routing
+        return self.config.routing_of_the_passes.get(annotation_pass, {})
+
+    def route(self, metadata: dict, annotation_pass: str | None = None
+              ) -> tuple[str | None, list[str]]:
         """Project for an artifact's languages, plus the matched keys.
 
         Multiple routed languages (bilinguals) resolve by
         language_priority order and are logged; no routed language
         yields None (unsupported_language).
         """
+        routing = self.routing_of(annotation_pass)
         matches: dict[str, str] = {}  # language key -> project
         for language in languages_of(metadata):
             for key_field in ("language", "protocol_code", "inline_code"):
                 key = str(language.get(key_field) or "").strip().lower()
-                if key and key in self.config.routing:
-                    matches.setdefault(key, self.config.routing[key])
+                if key and key in routing:
+                    matches.setdefault(key, routing[key])
         if not matches:
             return None, []
         keys = sorted(
@@ -94,12 +105,24 @@ class BridgeService:
     # -- the flow ----------------------------------------------------
 
     def annotate(self, p_number: str, cdli_user: str,
-                 inception_user: str | None = None) -> Result:
+                 inception_user: str | None = None,
+                 annotation_pass: str | None = None) -> Result:
         try:
             canonical, numeric = normalize_p(p_number)
         except ValueError:
             return Result.error(400, "bad_p_number",
                                 f"{p_number!r} is not a P-number")
+        if annotation_pass is not None and annotation_pass not in PASSES:
+            return Result.error(
+                400, "unknown_pass",
+                f"{annotation_pass!r} is no pass; the passes are "
+                + ", ".join(PASSES))
+        if annotation_pass is not None \
+                and not self.routing_of(annotation_pass):
+            return Result.error(
+                422, "pass_not_configured",
+                f"no INCEpTION project is set up for the pass "
+                f"{annotation_pass!r}")
 
         # The caller (CDLI framework) resolves the INCEpTION account
         # from the users table; the users file remains as a fallback
@@ -116,8 +139,8 @@ class BridgeService:
         self.ledger.remember_identity(cdli_user, inception_user)
 
         try:
-            return self._annotate(canonical, numeric,
-                                  cdli_user, inception_user)
+            return self._annotate(canonical, numeric, cdli_user,
+                                  inception_user, annotation_pass)
         except TransportError as err:
             log.error("backend failure for %s: %s", canonical, err)
             return Result.error(
@@ -126,14 +149,16 @@ class BridgeService:
                 "contact the annotation team", detail=str(err))
 
     def _annotate(self, canonical: str, numeric: int,
-                  cdli_user: str, inception_user: str) -> Result:
+                  cdli_user: str, inception_user: str,
+                  annotation_pass: str | None = None) -> Result:
+        routing = self.routing_of(annotation_pass)
         try:
             metadata = self.cdli.metadata(numeric)
         except ArtifactNotFound:
             return Result.error(404, "artifact_not_found",
                                 f"{canonical} does not exist")
 
-        project_name, matched = self.route(metadata)
+        project_name, matched = self.route(metadata, annotation_pass)
         if project_name is None:
             # no catalogue languages row; the ATF protocol line rules
             try:
@@ -143,8 +168,8 @@ class BridgeService:
             if code:
                 # full code, then primary subtag (akk-x-oldbab -> akk)
                 for key in dict.fromkeys([code, code.split("-")[0]]):
-                    if key in self.config.routing:
-                        project_name = self.config.routing[key]
+                    if key in routing:
+                        project_name = routing[key]
                         matched = [key]
                         break
         if project_name is None:
@@ -152,6 +177,22 @@ class BridgeService:
                 422, "unsupported_language",
                 f"{canonical} has no language routed to an INCEpTION "
                 "project")
+
+        if annotation_pass is not None:
+            open_elsewhere = [
+                record for record in self.ledger.imports_of(canonical)
+                if record.project != project_name
+                and self.ledger.is_still_open(record)]
+            if open_elsewhere:
+                return Result.error(
+                    409, "open_in_another_pass",
+                    f"{canonical} is still open in INCEpTION for "
+                    + (f"the pass {open_elsewhere[0].annotation_pass!r}"
+                       if open_elsewhere[0].annotation_pass
+                       else f"the project {open_elsewhere[0].project!r}")
+                    + "; a text is in one pass at a time",
+                    project=open_elsewhere[0].project,
+                    annotation_pass=open_elsewhere[0].annotation_pass)
 
         existing = self.ledger.find(canonical, project_name)
         if existing:
@@ -194,8 +235,14 @@ class BridgeService:
 
         try:
             document = cdli_conll.parse(source, source=canonical)
-            payload = formats.render(document,
-                                     self.config.document_format)
+            if annotation_pass == ROLES.name:
+                self._show_the_roles_of_the_rules(
+                    document, source, matched, canonical)
+            payload = formats.render(
+                document, self.config.document_format,
+                webanno_tsv.SCHEMA_OF_THE_WORD_IN_PARTS
+                if annotation_pass is not None
+                else self.config.layer_schema)
         except cdli_conll.ConversionError as err:
             log.error("conversion failed for %s:\n%s", canonical, err)
             return Result.error(
@@ -240,16 +287,33 @@ class BridgeService:
             imported_at=utcnow(), source_kind=source_kind,
             base_document=source,
             preannotated_document=cdli_conll.serialize(document),
-            base_recorded_late=status == "existing"))
+            base_recorded_late=status == "existing",
+            annotation_pass=annotation_pass,
+            language_key=matched[0] if matched else None))
 
         return Result(201 if status == "imported" else 200, {
             "status": status,
             "p_number": canonical,
             "project": project_name,
+            "pass": annotation_pass,
             "language": matched[0] if matched else None,
             "source": source_kind,
             "document_id": str(doc["id"]),
             "deep_link": self.aero.deep_link(project, doc["id"])})
+
+    def _show_the_roles_of_the_rules(self, document, source: str,
+                                     matched: list[str],
+                                     canonical: str) -> None:
+        """For the roles pass: what the site's rules give goes into
+        the document sent, so the annotator sees it. When the site
+        does not answer, the fields arrive empty."""
+        try:
+            roles_and_frames.show_what_the_rules_give(
+                document,
+                self.cdli.rules(source, matched[0] if matched else ""))
+        except TransportError as err:
+            log.warning("no roles from the rules for %s: %s",
+                        canonical, err)
 
     # -- status for the CDLI-side button -----------------------------
 
@@ -273,6 +337,8 @@ class BridgeService:
             "cdli_user": record.cdli_user,
             "projects": [
                 {"project": one.project,
+                 "pass": one.annotation_pass,
+                 "still_open": self.ledger.is_still_open(one),
                  "document_id": one.document_id,
                  "imported_at": one.imported_at,
                  "cdli_user": one.cdli_user}

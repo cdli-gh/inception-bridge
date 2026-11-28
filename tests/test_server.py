@@ -69,6 +69,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload["p_number"], "P115087")
 
+    def test_annotate_passes_the_pass_on(self):
+        status, payload = self.request(
+            "POST", "/annotate",
+            {"p_number": "P100065", "user": "epp", "pass": "spelling"})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["code"], "unknown_pass")
+
     def test_bad_api_key_rejected(self):
         status, payload = self.request(
             "POST", "/annotate",

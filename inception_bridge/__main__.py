@@ -19,11 +19,13 @@ ID from --text-id or the file name (TSV carries no text ID itself).
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from . import cdli_conll, formats, project_template, segm
 from .cdli_conll import ConversionError
+from .passes import PASSES
 
 
 def _roundtrip(doc, document_format: str, name: str) -> str:
@@ -88,6 +90,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-f", "--format", default=formats.CONLLU,
                         choices=sorted(formats.EXTENSIONS),
                         help="transport for roundtrip")
+    parser.add_argument("--pass", dest="annotation_pass",
+                        choices=sorted(PASSES),
+                        help="for project-archive: the pass the "
+                        "project is for (with --lookup)")
+    parser.add_argument("--lookup",
+                        help="for project-archive: address of the "
+                        "lookup lists of the site; makes a project "
+                        "with the word in parts")
+    parser.add_argument("--parts", action="store_true",
+                        help="for project-archive: a project with the "
+                        "word in parts and every field open")
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -101,8 +114,11 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("project-archive needs -o with the zip to write")
         project_managers = \
             project_template.project_managers_of_the_environment()
-        args.output.write_bytes(
-            project_template.project_archive(path, project_managers))
+        args.output.write_bytes(project_template.project_archive(
+            path, project_managers, args.annotation_pass, args.lookup,
+            args.parts, os.environ.get(
+                project_template
+                .ENVIRONMENT_VARIABLE_OF_THE_KEY_OF_THE_LOOKUP_LISTS)))
         print(f"{args.output}: project archive with "
               f"{len(project_managers)} manager(s) from "
               f"${project_template.ENVIRONMENT_VARIABLE_OF_THE_PROJECT_MANAGERS}")

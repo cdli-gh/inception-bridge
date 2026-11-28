@@ -26,6 +26,11 @@
     "default": ["CURATION_FINISHED"]
   },
   "changed_words_merged_at_most": 0,
+  "layer_schema": 1,
+  "routing_of_the_passes": {
+    "words": {"sumerian": "Sumerian - words", "sux": "Sumerian - words"},
+    "roles": {"sumerian": "Sumerian - roles", "sux": "Sumerian - roles"}
+  },
   "submission": {
     "kind": "directory",
     "directory": "submissions",

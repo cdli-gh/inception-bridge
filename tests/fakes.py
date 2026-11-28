@@ -126,6 +126,15 @@ class FakeCdli:
         self.languages: dict[int, list[dict]] = {}
         self.conll: dict[int, str] = {}
         self.atf: dict[int, str] = {}
+        # the site's /inception/ addresses
+        self.words_of_the_rules: list[dict] = []
+        self.rules_status = 200
+        self.rules_requests: list[dict] = []
+        self.deliveries: list[dict] = []
+        self.answer_to_a_delivery: tuple[int, dict] = (201, {
+            "status": "submitted", "update_event_id": 7,
+            "url": "http://cdli.test/update-events/7",
+            "path": "/update-events/7"})
         for path in DATA.glob("*.conll"):
             numeric = int(path.stem.lstrip("P"))
             self.conll[numeric] = path.read_text(encoding="utf-8")
@@ -138,6 +147,19 @@ class FakeCdli:
                                        "inline_code": "sux"}]
 
     def __call__(self, method, url, headers, body):
+        if method == "POST" and url.endswith("/inception/rules"):
+            self.rules_requests.append(json.loads(body.decode("utf-8")))
+            if self.rules_status != 200:
+                return self.rules_status, b"{}"
+            return 200, json.dumps(
+                {"status": "ok", "language": "Sumerian",
+                 "words": self.words_of_the_rules}).encode("utf-8")
+        if method == "POST" and url.endswith("/inception/submissions"):
+            self.deliveries.append(
+                {"key": headers.get("X-Api-Key"),
+                 "body": json.loads(body.decode("utf-8"))})
+            status, answer = self.answer_to_a_delivery
+            return status, json.dumps(answer).encode("utf-8")
         match = re.search(r"/artifacts/(\d+)$", url)
         if not match:
             return 404, b""

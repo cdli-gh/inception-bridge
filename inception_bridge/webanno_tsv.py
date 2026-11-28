@@ -39,6 +39,8 @@ import re
 from .cdli_conll import ConversionError, Document, Issue, Token
 from .projection import lemma_of, upos_of
 from .segm import derived_features
+from .word_parts import (PLACE_OF_THE_LEXICAL_UNIT, SENSE_SEPARATOR,
+                         WordParts, assemble_word, split_word)
 
 FORMAT_LINE = "#FORMAT=WebAnno TSV 3.3"
 
@@ -55,6 +57,29 @@ HEADER_LINES = (
     f"#T_SP={POS_TYPE}|PosValue|coarseValue",
     f"#T_SP={LEMMA_TYPE}|value",
     f"#T_SP={CDLI_WORD_TYPE}|" + "|".join(CDLI_WORD_FEATURES),
+    f"#T_RL={DEPENDENCY_TYPE}|DependencyType|flavor|BT_{POS_TYPE}",
+)
+
+# Layer schema v2: the word in parts. The word ID sits on a layer of
+# its own, which the project keeps read-only.
+SCHEMA_OF_THE_WHOLE_WORD = 1
+SCHEMA_OF_THE_WORD_IN_PARTS = 2
+CDLI_COMPUTED_TYPE = "webanno.custom.CDLIComputed"
+CDLI_COMPUTED_FEATURES = ("cdliId",)
+CDLI_WORD_FEATURES_IN_PARTS = (
+    "bearer", "frame", "labels", "lang", "lemma", "misc", "morph",
+    "person", "pos", "role", "sentStart")
+MISC_KEY_OF_A_FEATURE = {"lang": "Lang", "person": "Person",
+                         "role": "Role", "frame": "Frame"}
+MISC_KEY_OF_THE_SENTENCE_START = "SentB"
+BEARER_OF_A_NAME_NOT_LOOKED_AT = "1"
+
+HEADER_LINES_OF_THE_WORD_IN_PARTS = (
+    FORMAT_LINE,
+    f"#T_SP={POS_TYPE}|PosValue|coarseValue",
+    f"#T_SP={LEMMA_TYPE}|value",
+    f"#T_SP={CDLI_COMPUTED_TYPE}|" + "|".join(CDLI_COMPUTED_FEATURES),
+    f"#T_SP={CDLI_WORD_TYPE}|" + "|".join(CDLI_WORD_FEATURES_IN_PARTS),
     f"#T_RL={DEPENDENCY_TYPE}|DependencyType|flavor|BT_{POS_TYPE}",
 )
 
@@ -114,7 +139,8 @@ def line_key(cdli_id: str) -> str:
 # -- writer ----------------------------------------------------------
 
 
-def to_tsv(doc: Document) -> str:
+def to_tsv(doc: Document,
+           layer_schema: int = SCHEMA_OF_THE_WHOLE_WORD) -> str:
     issues = [
         Issue(0, f"{tok.cdli_id}: DEPREL {tok.deprel!r} without a HEAD "
               "cannot be represented as a dependency arc")
@@ -140,7 +166,9 @@ def to_tsv(doc: Document) -> str:
     in_dependency |= {tok.head for tok in doc.tokens
                       if tok.head not in ("_", "0")}
 
-    lines = list(HEADER_LINES) + ["", ""]
+    word_in_parts = layer_schema == SCHEMA_OF_THE_WORD_IN_PARTS
+    lines = list(HEADER_LINES_OF_THE_WORD_IN_PARTS if word_in_parts
+                 else HEADER_LINES) + ["", ""]
     offset = 0
     for sent_no, sentence in enumerate(sentences, start=1):
         if sent_no > 1:
@@ -153,7 +181,8 @@ def to_tsv(doc: Document) -> str:
             end = begin + _utf16_len(token.form)
             offset = end + 1  # the space joining token forms
             lines.append(_row(token, f"{sent_no}-{tok_no}",
-                              begin, end, position, in_dependency))
+                              begin, end, position, in_dependency,
+                              word_in_parts))
         offset -= 1  # no space after the last token of a sentence
     return "\n".join(lines) + "\n"
 
@@ -163,8 +192,78 @@ def _optional(value: str) -> str:
     return escape_value(value) if value not in ("_", "") else "*"
 
 
+def lemma_as_picked(parts: WordParts) -> str:
+    """The value of the ``lemma`` feature: entry and sense as one
+    pair, ``dab[seize//take_charge_of]``; for a name its key."""
+    if not parts.citation_form:
+        return ""
+    if parts.bearer:
+        return parts.citation_form + (
+            SENSE_SEPARATOR + parts.sense if parts.sense else "")
+    sense = SENSE_SEPARATOR + parts.sense if parts.sense else ""
+    return f"{parts.citation_form}[{parts.guide_word}{sense}]"
+
+
+def _cells_of_the_word_in_parts(token: Token) -> list[str]:
+    misc_of_the_features: dict[str, str] = {}
+    other_misc_items: list[str] = []
+    starts_a_sentence = False
+    for item in ([] if token.misc in ("_", "") else token.misc.split("|")):
+        key, separator, value = item.partition("=")
+        feature = next((name for name, misc_key
+                        in MISC_KEY_OF_A_FEATURE.items()
+                        if misc_key == key and separator), None)
+        if key == MISC_KEY_OF_THE_SENTENCE_START and value == "Y":
+            starts_a_sentence = True
+        elif feature is not None:
+            misc_of_the_features[feature] = value
+        elif item:
+            other_misc_items.append(item)
+
+    parts = split_word(token.segm, token.xpos)
+    parts_of_segm_alone = split_word(token.segm, "_") \
+        if parts is None else None
+    if parts is None and parts_of_segm_alone is not None \
+            and not parts_of_segm_alone.is_empty:
+        # SEGM splits though its slots and the labels differ in number:
+        # the lemma can be picked, the labels stay one string
+        values = {
+            "lemma": lemma_as_picked(parts_of_segm_alone),
+            "bearer": parts_of_segm_alone.bearer,
+            "morph": parts_of_segm_alone.morphology
+            or PLACE_OF_THE_LEXICAL_UNIT,
+            "labels": token.xpos,
+        }
+    elif parts is None:
+        values = {"morph": token.segm, "labels": token.xpos}
+    elif parts.is_empty:
+        values = {}
+    else:
+        values = {
+            "lemma": lemma_as_picked(parts),
+            "bearer": parts.bearer,
+            "morph": parts.morphology or PLACE_OF_THE_LEXICAL_UNIT,
+            "pos": parts.part_of_speech,
+            "labels": (parts.labels or PLACE_OF_THE_LEXICAL_UNIT)
+            if parts.part_of_speech else "",
+        }
+    values.update(misc_of_the_features)
+    values["misc"] = "|".join(other_misc_items)
+    cells = []
+    for feature in CDLI_WORD_FEATURES_IN_PARTS:
+        if feature == "sentStart":
+            cells.append("true" if starts_a_sentence else "false")
+        else:
+            # a part may itself be an underscore (the name "_[1]" of a
+            # broken text), so only the empty string is a null cell
+            value = values.get(feature, "")
+            cells.append(escape_value(value) if value else "*")
+    return cells
+
+
 def _row(token: Token, tsv_id: str, begin: int, end: int,
-         position: dict[str, str], in_dependency: set[str]) -> str:
+         position: dict[str, str], in_dependency: set[str],
+         word_in_parts: bool = False) -> str:
     if token.xpos != "_" or token.cdli_id in in_dependency:
         pos_cells = [_optional(token.xpos),
                      _optional(upos_of(token.xpos))]
@@ -174,11 +273,16 @@ def _row(token: Token, tsv_id: str, begin: int, end: int,
     lemma = lemma_of(token.segm)
     lemma_cells = [escape_value(lemma)] if lemma != "_" else ["_"]
 
-    cf, gw, sense = derived_features(token.segm)
-    word_cells = [
-        escape_value(token.cdli_id),
-        _optional(cf), _optional(gw), _optional(token.misc),
-        _optional(token.segm), _optional(sense), _optional(token.xpos)]
+    if word_in_parts:
+        word_cells = [escape_value(token.cdli_id)] \
+            + _cells_of_the_word_in_parts(token)
+    else:
+        cf, gw, sense = derived_features(token.segm)
+        word_cells = [
+            escape_value(token.cdli_id),
+            _optional(cf), _optional(gw), _optional(token.misc),
+            _optional(token.segm), _optional(sense),
+            _optional(token.xpos)]
 
     if token.head == "_":
         dependency_cells = ["_", "_", "_"]
@@ -195,6 +299,81 @@ def _row(token: Token, tsv_id: str, begin: int, end: int,
 
 
 # -- reader ----------------------------------------------------------
+
+
+def _parts_of_the_lemma_as_picked(lemma: str) -> tuple[str, str, str]:
+    """(citation form, guide word, sense) of a ``lemma`` value; the
+    guide word is empty for the key of a name."""
+    if lemma.endswith("]") and "[" in lemma:
+        citation_form, _, gloss = lemma[:-1].partition("[")
+        guide_word, _, sense = gloss.partition(SENSE_SEPARATOR)
+        return citation_form, guide_word, sense
+    citation_form, _, sense = lemma.partition(SENSE_SEPARATOR)
+    return citation_form, "", sense
+
+
+def _columns_from_the_word_in_parts(
+        features: dict[str, str | None]
+        ) -> tuple[str, str, str, str] | str:
+    """(SEGM, XPOSTAG, MISC, note for the provenance) of a word read in
+    parts, or the reason why the parts do not make an analysis."""
+    def value_of(name: str) -> str:
+        return features.get(name) or ""
+
+    lemma, bearer = value_of("lemma"), value_of("bearer")
+    morph, pos, labels = value_of("morph"), value_of("pos"), \
+        value_of("labels")
+    place = PLACE_OF_THE_LEXICAL_UNIT
+    note = ""
+
+    if not lemma and not bearer:
+        if place in morph:
+            return ("morphology is written but no lemma is picked "
+                    f"({morph!r})")
+        segm = morph or "_"
+    else:
+        citation_form, guide_word, sense = \
+            _parts_of_the_lemma_as_picked(lemma)
+        if not citation_form:
+            return f"a bearer ({bearer}) without the name it belongs to"
+        if not guide_word and not bearer:
+            bearer = BEARER_OF_A_NAME_NOT_LOOKED_AT
+            note = (f"the name {citation_form} had no bearer; "
+                    f"[{bearer}] is written")
+        if guide_word and bearer:
+            return (f"{lemma} is a word of the dictionary, and a "
+                    f"bearer ({bearer}) belongs to a name")
+        assembled = assemble_word(WordParts(
+            citation_form=citation_form, guide_word=guide_word,
+            bearer=bearer, sense=sense,
+            morphology="" if morph == place else morph))
+        if assembled is None:
+            return (f"the morphology {morph!r} must hold {place} "
+                    "once, where the lemma stands")
+        segm = assembled[0]
+
+    labels_hold_the_place = place in labels.split(".")
+    if not pos:
+        if labels_hold_the_place:
+            return (f"labels are written ({labels!r}) but no part of "
+                    "speech is picked")
+        xpos = labels or "_"
+    elif not labels or labels == place:
+        xpos = pos
+    elif labels.split(".").count(place) != 1:
+        return (f"the labels {labels!r} must hold {place} once, "
+                "where the part of speech stands")
+    else:
+        xpos = ".".join(pos if label == place else label
+                        for label in labels.split("."))
+
+    misc_items = [item for item in value_of("misc").split("|") if item]
+    if value_of("sentStart") == "true":
+        misc_items.append(f"{MISC_KEY_OF_THE_SENTENCE_START}=Y")
+    for feature, misc_key in MISC_KEY_OF_A_FEATURE.items():
+        if value_of(feature):
+            misc_items.append(f"{misc_key}={value_of(feature)}")
+    return segm, xpos, "|".join(misc_items) or "_", note
 
 
 class _Layer:
@@ -263,6 +442,15 @@ def _feature_value(raw: str) -> str:
     return "_" if value in ("*", "_") else unescape_value(value)
 
 
+def _value_or_none(raw: str) -> str | None:
+    """The value of a feature cell, None when the cell is null. A
+    value that is itself an underscore stays apart from a null cell."""
+    value, _ = _strip_disambiguation(raw)
+    if value in ("_", "*"):
+        return None
+    return unescape_value(value)
+
+
 def from_tsv(text: str, text_id: str,
              source: str = "<string>",
              words_as_sent: list[tuple[str, str]] | None = None
@@ -309,8 +497,12 @@ def from_tsv(text: str, text_id: str,
         raise ConversionError(source, [Issue(
             0, f"no {CDLI_WORD_TYPE} layer in the TSV header; the "
             "document did not come from this bridge")])
+    word_in_parts = word_layer.feature_column("lemma") is not None \
+        and word_layer.feature_column("segm") is None
+    canonical_features = ("lemma", "bearer", "morph", "pos", "labels") \
+        if word_in_parts else ("cdliId", "segm", "xpos", "misc")
     word_columns = {name: word_layer.feature_column(name)
-                    for name in ("cdliId", "segm", "xpos", "misc")}
+                    for name in canonical_features}
     missing = sorted(name for name, index in word_columns.items()
                      if index is None)
     if missing:
@@ -328,6 +520,19 @@ def from_tsv(text: str, text_id: str,
     dependency_layer = next(
         (l for l in layers
          if l.kind == "RL" and l.type_name == DEPENDENCY_TYPE), None)
+
+    if word_in_parts:
+        word_columns.update({
+            name: word_layer.feature_column(name)
+            for name in ("lang", "sentStart", "person", "role", "frame",
+                         "misc")})
+        computed_layer = next(
+            (l for l in layers if l.type_name == CDLI_COMPUTED_TYPE),
+            None)
+        word_columns["cdliId"] = None if computed_layer is None \
+            else computed_layer.feature_column("cdliId")
+    presence_column = word_columns["lemma"] if word_in_parts \
+        else word_columns["cdliId"]
 
     tokens: list[Token] = []
     cdli_of_position: dict[str, str] = {}
@@ -364,8 +569,12 @@ def from_tsv(text: str, text_id: str,
                 and words_as_sent[place_among_the_words][1] == form:
             word_as_sent = words_as_sent[place_among_the_words][0]
 
-        raw_word = cells[word_columns["cdliId"]]
+        raw_word = cells[presence_column]
         annotation_was_deleted = raw_word == "_"
+        if word_in_parts and word_as_sent is None \
+                and word_columns["cdliId"] is not None:
+            word_as_sent = _value_or_none(_split_stacked(
+                cells[word_columns["cdliId"]])[0])
         if annotation_was_deleted:
             if word_as_sent is None:
                 issues.append(Issue(
@@ -396,6 +605,8 @@ def from_tsv(text: str, text_id: str,
                     continue
                 word_span_positions[span_id] = tsv_id
             cdli_id = unescape_value(value) if value != "*" else ""
+            if word_in_parts:
+                cdli_id = word_as_sent or ""
             if word_as_sent is not None and cdli_id != word_as_sent:
                 reader_notes.append(
                     f"{word_as_sent} {form}: cdliId was "
@@ -406,7 +617,10 @@ def from_tsv(text: str, text_id: str,
             if not cdli_id:
                 issues.append(Issue(
                     line_no, f"token {tsv_id} ({form!r}) has an empty "
-                    "cdliId"))
+                    "cdliId" if not word_in_parts else
+                    f"token {tsv_id} ({form!r}): no word ID, neither "
+                    "from the words as sent nor on the layer "
+                    f"{CDLI_COMPUTED_TYPE}"))
                 continue
         if cdli_id in seen_cdli_ids:
             issues.append(Issue(
@@ -421,10 +635,26 @@ def from_tsv(text: str, text_id: str,
             values = _split_stacked(cells[index])
             return _feature_value(values[0])
 
-        token = Token(
-            cdli_id=cdli_id, form=form,
-            segm=word_feature("segm"), xpos=word_feature("xpos"),
-            misc=word_feature("misc"))
+        if word_in_parts:
+            columns_of_the_word = _columns_from_the_word_in_parts({
+                name: None if index is None or annotation_was_deleted
+                else _value_or_none(_split_stacked(cells[index])[0])
+                for name, index in word_columns.items()
+                if name != "cdliId"})
+            if isinstance(columns_of_the_word, str):
+                issues.append(Issue(
+                    line_no, f"{cdli_id} {form}: {columns_of_the_word}"))
+                continue
+            segm, xpos, misc, note = columns_of_the_word
+            if note:
+                reader_notes.append(f"{cdli_id} {form}: {note}")
+            token = Token(cdli_id=cdli_id, form=form, segm=segm,
+                          xpos=xpos, misc=misc)
+        else:
+            token = Token(
+                cdli_id=cdli_id, form=form,
+                segm=word_feature("segm"), xpos=word_feature("xpos"),
+                misc=word_feature("misc"))
         cdli_of_position[tsv_id] = cdli_id
         tokens.append(token)
 

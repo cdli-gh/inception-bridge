@@ -1,6 +1,7 @@
 """Stdlib HTTP server exposing the bridge (plan Phases 2 and 4).
 
-    POST /annotate          {"p_number": "P100065", "user": "cdliuser"}
+    POST /annotate          {"p_number": "P100065", "user": "cdliuser",
+                             "pass": "words"} (pass is optional)
     GET  /texts/{p_number}  ledger status for the CDLI-side button
     POST /webhook           INCEpTION DOCUMENT_STATE notifications
     GET  /submissions       export-path monitoring (?status=parked)
@@ -42,7 +43,8 @@ def build_service(config: BridgeConfig) -> BridgeService:
                         config.inception_password,
                         config.deep_link_template),
         cdli=CdliClient(config.cdli_url,
-                        host_header=config.cdli_host_header),
+                        host_header=config.cdli_host_header,
+                        api_key=config.api_key),
         ledger=Ledger(config.ledger_file))
 
 
@@ -139,9 +141,11 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 'expected JSON body {"p_number": ..., "user": ...}'))
             return
         inception_user = data.get("inception_user")
+        annotation_pass = data.get("pass")
         self._send(self.service.annotate(
             str(data["p_number"]), str(data["user"]),
-            str(inception_user) if inception_user else None))
+            str(inception_user) if inception_user else None,
+            str(annotation_pass) if annotation_pass else None))
 
     def log_message(self, fmt: str, *args) -> None:
         log.info("%s " + fmt, self.address_string(), *args)

@@ -45,6 +45,12 @@ class BridgeConfig:
     # on CDLI since the import for the export still to be merged; a
     # text with more parks as source_conflict.
     changed_words_merged_at_most: int = 0
+    # 1 = the word as one SEGM and one XPOSTAG string; 2 = the word in
+    # parts. A document sent for a pass is always in parts.
+    layer_schema: int = 1
+    # pass name -> lowercased language key -> project of that pass
+    routing_of_the_passes: dict[str, dict[str, str]] = field(
+        default_factory=dict)
     extra: dict = field(default_factory=dict)
 
 
@@ -134,17 +140,29 @@ def load_config(path: str | Path) -> BridgeConfig:
         submission=submission,
         changed_words_merged_at_most=int(
             data.get("changed_words_merged_at_most", 0)),
+        layer_schema=int(data.get("layer_schema", 1)),
+        routing_of_the_passes={
+            str(pass_name): {key.lower(): project
+                             for key, project in routing.items()}
+            for pass_name, routing
+            in data.get("routing_of_the_passes", {}).items()},
         extra=data,
     )
 
 
 def build_submitter(config: BridgeConfig):
     """Submitter instance from the config's submission block."""
-    from .submitter import DirectorySubmitter, GitHubSubmitter
+    from .cdli_api import CdliClient
+    from .submitter import (CdliSubmitter, DirectorySubmitter,
+                            GitHubSubmitter)
 
     kind = config.submission.get("kind", "directory")
     if kind == "directory":
         return DirectorySubmitter(config.submission["directory"])
+    if kind == "cdli":
+        return CdliSubmitter(CdliClient(
+            config.cdli_url, host_header=config.cdli_host_header,
+            api_key=config.api_key))
     if kind == "github":
         github = config.submission.get("github", {})
         token_env = github.get("token_env", "BRIDGE_GITHUB_TOKEN")

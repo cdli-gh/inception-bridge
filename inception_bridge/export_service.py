@@ -24,17 +24,22 @@ import hashlib
 import json
 import logging
 
-from . import cdli_conll, formats, segm, three_way_merge
+from . import (automated_line, cdli_conll, formats, roles_and_frames,
+               segm, three_way_merge)
 from .aero import AeroClient
 from .cdli_api import (ArtifactNotFound, CdliClient, NoInscription,
                        normalize_p)
 from .config import BridgeConfig
 from .ledger import Ledger, SubmissionRecord, utcnow
+from .passes import PASSES, ROLES
 from .service import Result, fetch_source
-from .submitter import SubmissionBundle, Submitter
+from .submitter import DeliveryRefused, SubmissionBundle, Submitter
 from .transport import TransportError
 
 log = logging.getLogger("bridge.export")
+
+STATE_OF_THE_DOCUMENT_ALL_ANNOTATORS_FINISHED = "ANNOTATION_FINISHED"
+STATE_OF_ONE_ANNOTATOR_WHO_FINISHED = "ANNOTATOR_FINISHED"
 
 
 class ExportService:
@@ -52,9 +57,31 @@ class ExportService:
 
     # -- webhook entry point -----------------------------------------
 
-    def handle_webhook(self, payload: dict) -> Result:
+    @staticmethod
+    def state_of_the_message(payload: dict) -> str:
+        """The state a webhook message tells of.
+
+        INCEpTION 42.2 sends two kinds: on the topic DOCUMENT_STATE a
+        message with ``documentState`` (ANNOTATION_FINISHED once every
+        annotator has finished, CURATION_FINISHED), and on the topic
+        ANNOTATION_STATE one with ``annotationState`` for one annotator
+        (``annotationUser``). The second kind is named
+        ANNOTATOR_FINISHED here, so a configuration chooses which of
+        the two triggers the export and a finish is not sent twice.
+        """
         state = str(payload.get("documentState")
                     or payload.get("state") or "")
+        if state:
+            return state
+        state_of_one_annotator = str(
+            payload.get("annotationState") or "").upper().replace("-", "_")
+        if state_of_one_annotator in ("FINISHED", "COMPLETE"):
+            return STATE_OF_ONE_ANNOTATOR_WHO_FINISHED
+        return state_of_one_annotator and \
+            f"ANNOTATOR_{state_of_one_annotator}"
+
+    def handle_webhook(self, payload: dict) -> Result:
+        state = self.state_of_the_message(payload)
         document_name = str(payload.get("documentName")
                             or payload.get("document") or "")
         project_name = str(payload.get("projectName")
@@ -140,9 +167,25 @@ class ExportService:
                      "tsv": formats.TSV}.get(
             extension, self.config.document_format)
 
-        annotator = str(payload.get("user")
+        annotator = str(payload.get("annotationUser")
+                        or payload.get("user")
                         or payload.get("annotator") or "")
-        if state == "ANNOTATION_FINISHED" and annotator:
+        if state in (STATE_OF_THE_DOCUMENT_ALL_ANNOTATORS_FINISHED,
+                     STATE_OF_ONE_ANNOTATOR_WHO_FINISHED):
+            if not annotator:
+                # the message of the document names nobody: with one
+                # annotator, that person's work is the result
+                finished = self._annotators_who_finished(
+                    project["id"], document_id)
+                if len(finished) != 1:
+                    return Result(200, {
+                        "status": "ignored",
+                        "reason": f"{len(finished)} annotators have "
+                                  "finished this document; the export "
+                                  "of one annotator's work needs "
+                                  "exactly one, otherwise the curation "
+                                  "is awaited"})
+                annotator = finished[0]
             exported = self.aero.export_annotation(
                 project["id"], document_id, annotator, fmt=transport)
         else:
@@ -165,6 +208,13 @@ class ExportService:
                               "export_conversion_failed",
                               [f"line {i.line_no}: {i.message}"
                                for i in err.issues], provenance)
+        if record.annotation_pass == ROLES.name and base_doc is not None:
+            notes_on_roles = roles_and_frames.keep_the_readings_to_store(
+                document, sent_doc, base_doc,
+                lambda: self.cdli.rules(cdli_conll.serialize(document),
+                                        record.language_key or ""))
+            if notes_on_roles:
+                provenance["roles_and_frames"] = notes_on_roles
         if document.reader_notes:
             provenance["reader_notes"] = list(document.reader_notes)
 
@@ -231,7 +281,14 @@ class ExportService:
             event_key=event_key, p_number=canonical,
             project=record.project, cdli_conll=candidate,
             provenance=provenance)
-        reference = self.submitter.submit(bundle)
+        try:
+            reference = self.submitter.submit(bundle)
+        except DeliveryRefused as refusal:
+            return self._park(
+                event_key, canonical, record, document_id,
+                "delivery_refused",
+                [f"CDLI refused the delivery ({refusal.code}): "
+                 f"{refusal.message}"], provenance)
         self.ledger.record_submission(SubmissionRecord(
             event_key=event_key, p_number=canonical,
             project=record.project, document_id=str(document_id),
@@ -274,6 +331,16 @@ class ExportService:
                 return record
         return None
 
+    def _annotators_who_finished(self, project_id,
+                                 document_id) -> list[str]:
+        finished: list[str] = []
+        for entry in self.aero.list_annotations(project_id, document_id):
+            state = str(entry.get("state") or "").upper().replace("-", "_")
+            user = str(entry.get("user") or entry.get("subject") or "")
+            if user and state in ("COMPLETE", "FINISHED"):
+                finished.append(user)
+        return finished
+
     def _copies_taken_at_import(self, record):
         """(base, as sent) Documents of the ledger record, or
         (None, None) for an import recorded without them."""
@@ -296,7 +363,13 @@ class ExportService:
                               current_doc, source_changed_since_import,
                               provenance):
         """(parked Result, None) or (None, the CDLI-CoNLL to submit)."""
-        outcome = three_way_merge.merge(base_doc, document, current_doc)
+        annotation_pass = PASSES.get(record.annotation_pass or "")
+        outcome = three_way_merge.merge(
+            base_doc, document, current_doc,
+            fields_read_back=None if annotation_pass is None
+            else annotation_pass.fields_read_back,
+            relations_read_back=None if annotation_pass is None
+            else annotation_pass.relations_read_back)
         if outcome.words_not_as_sent:
             return self._park(
                 event_key, canonical, record, document_id,
@@ -309,6 +382,7 @@ class ExportService:
         provenance["source_drift"] = source_changed_since_import
         provenance["base_recorded_late"] = record.base_recorded_late
         provenance["merge"] = outcome.summary()
+        provenance["pass"] = record.annotation_pass
 
         limit = self.config.changed_words_merged_at_most
         if outcome.words_changed_on_the_site > limit:
@@ -320,6 +394,11 @@ class ExportService:
                 provenance), None
 
         merged = outcome.document
+        if annotation_pass is not None:
+            merged.extra_comments = \
+                automated_line.comments_after_a_checked_pass(
+                    merged.extra_comments,
+                    annotation_pass.names_on_the_automated_line)
         problems = [
             issue.message for issue in segm.validate_slots(
                 merged, baseline=self._annotation_baseline(current_doc))]
