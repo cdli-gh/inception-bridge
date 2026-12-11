@@ -282,8 +282,9 @@ Applied by `parse`/`serialize`; the round-trip guarantee is against the
 canonical serialisation, which is idempotent:
 
 1. trailing whitespace stripped from every line; blank lines dropped;
-2. trailing empty fields dropped, then rows padded to 7 columns with
-   `_`; empty interior fields become `_`;
+2. trailing empty fields dropped, and `_` fields beyond the seventh,
+   then rows padded to 7 columns with `_`; empty interior fields become
+   `_`;
 3. exactly one `#new_text=<id>` header and the standard column header
    are (re)generated; other comment lines are preserved verbatim;
 4. file ends with exactly one newline.

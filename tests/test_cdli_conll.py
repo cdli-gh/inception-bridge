@@ -13,6 +13,11 @@ class ParseNormalisationTests(unittest.TestCase):
         self.assertEqual(tok.head, "_")
         self.assertEqual(tok.misc, "_")
 
+    def test_empty_columns_beyond_the_seventh_are_dropped(self):
+        doc = parse("#new_text=P1\no.1.1\tx\t_\tN\t_\t_\t_\t_\t_\n")
+        self.assertEqual(doc.tokens[0].xpos, "N")
+        self.assertEqual(doc.tokens[0].misc, "_")
+
     def test_trailing_tabs_stripped(self):
         doc = parse("#new_text=P1\t\t\t\no.1.1\tx\t_\t_\t\t\t\n")
         self.assertEqual(doc.text_id, "P1")

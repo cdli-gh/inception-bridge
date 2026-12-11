@@ -113,8 +113,8 @@ class ExportFlowTests(ExportFlowFixture, unittest.TestCase):
                             for line in result.payload["report"]))
 
     def test_legacy_slot_mismatch_passes_untouched(self):
-        # P100065 o.3.3 zal[pass]-a / NF.V.PT is a pre-existing corpus
-        # mismatch; an export that does not touch it must submit
+        # an export that leaves the words of the text as they were
+        # must submit
         result = self.exports.handle_webhook(
             self.payload())
         self.assertEqual(result.payload["status"], "submitted",

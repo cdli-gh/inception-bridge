@@ -1,5 +1,6 @@
 import contextlib
 import io
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -30,8 +31,13 @@ class CheckCommandTests(unittest.TestCase):
         self.assertIn("1 of 1 file(s) with issues", err)
 
     def test_slot_mismatch_reported(self):
-        status, out, _ = run_cli(
-            "check", str(DATA / "P100065.conll"))
+        with tempfile.TemporaryDirectory() as folder:
+            annotation = Path(folder) / "P100065.conll"
+            annotation.write_text(
+                (DATA / "P100065.conll").read_text(encoding="utf-8")
+                .replace("zal[pass]-a\tNF.V.PT", "zal[pass]-a\tV"),
+                encoding="utf-8")
+            status, out, _ = run_cli("check", str(annotation))
         self.assertEqual(status, 1)
         self.assertIn("o.3.3", out)
         self.assertIn("slot", out)

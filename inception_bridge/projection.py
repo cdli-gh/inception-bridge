@@ -22,6 +22,15 @@ def _mapping() -> dict:
         return json.load(fh)
 
 
+def pos_tag_of(xpos: str) -> str:
+    """The first POS tag found in the templatic string, the string itself if none."""
+    table = _mapping()["xPOSTagMapping"]
+    for part in xpos.split("."):
+        if part in table:
+            return part
+    return xpos
+
+
 def upos_of(xpos: str) -> str:
     """UPOS from the first POS tag found in the templatic string.
 
@@ -29,11 +38,7 @@ def upos_of(xpos: str) -> str:
     """
     if xpos == "_":
         return "_"
-    table = _mapping()["xPOSTagMapping"]
-    for part in xpos.split("."):
-        if part in table:
-            return table[part]
-    return "X"
+    return _mapping()["xPOSTagMapping"].get(pos_tag_of(xpos), "X")
 
 
 # POS tags of named entities that imply Animacy=Hum.

@@ -115,6 +115,8 @@ def parse(text: str, source: str = "<string>") -> Document:
         fields = line.split("\t")
         while fields and fields[-1] == "":
             fields.pop()
+        while len(fields) > len(CDLI_FIELDS) and fields[-1] == "_":
+            fields.pop()
         if len(fields) > len(CDLI_FIELDS):
             issues.append(Issue(
                 line_no,

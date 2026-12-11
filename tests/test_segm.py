@@ -8,11 +8,11 @@ from inception_bridge.segm import (SegmError, SegmUnit, derived_features,
 
 DATA = Path(__file__).parent / "data"
 
-# Pre-existing corpus tokens where SEGM slots and XPOSTAG labels do
-# not align (zero-exponent labels like NF); the export gate skips
-# unedited tokens exactly because of cases like these.
-KNOWN_MISALIGNED = {("P100065.conll", "o.3.3"),
-                    ("P100065_syntax.conll", "o.3.3")}
+# Corpus tokens where SEGM slots and XPOSTAG labels do not align; the
+# export gate skips unedited tokens because of cases like these. NF has
+# no segment, as in the CDLI-CoNLL checker, so P100065 o.3.3
+# zal[pass]-a NF.V.PT aligns.
+KNOWN_MISALIGNED: set[tuple[str, str]] = set()
 
 
 class SplitUnitsTests(unittest.TestCase):
@@ -107,9 +107,13 @@ class SlotValidationTests(unittest.TestCase):
         self.assertEqual(validate_slots(self.doc("_", "NU.GEN")), [])
         self.assertEqual(validate_slots(self.doc("b]", "_")), [])
 
+    def test_nf_has_no_segment(self):
+        self.assertEqual(validate_slots(self.doc("zal[pass]-a", "NF.V.PT")), [])
+        self.assertEqual(len(validate_slots(self.doc("zal[pass]", "NF.V.PT"))), 1)
+
     def test_baseline_skips_unedited_tokens(self):
-        doc = self.doc("zal[pass]-a", "NF.V.PT")
-        baseline = {"o.1.1": ("zal[pass]-a", "NF.V.PT")}
+        doc = self.doc("zal[pass]-a", "V")
+        baseline = {"o.1.1": ("zal[pass]-a", "V")}
         self.assertEqual(validate_slots(doc, baseline), [])
         self.assertEqual(len(validate_slots(doc, {})), 1)
         self.assertEqual(len(validate_slots(doc, None)), 1)

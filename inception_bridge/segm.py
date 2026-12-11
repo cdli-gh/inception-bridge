@@ -138,6 +138,9 @@ def derived_features(segm: str) -> tuple[str, str, str]:
     return unit.base, gw, sense if separator else ""
 
 
+LABEL_WITHOUT_A_SEGMENT = "NF"
+
+
 def xpos_labels(xpos: str) -> list[str]:
     return xpos.split(".")
 
@@ -154,9 +157,9 @@ def validate_slots(doc: Document,
     ``baseline`` maps cdli_id -> (segm, xpos) of the current CDLI
     source; tokens whose annotation matches it are skipped, so the
     check gates what the round trip changed without parking documents
-    over pre-existing corpus mismatches (about 3% of annotated tokens,
-    dominated by zero-exponent labels like NF). Pass None to check
-    every token.
+    over pre-existing corpus mismatches. NF has no segment and is
+    left out of the count, as in the CDLI-CoNLL checker. Pass None to
+    check every token.
     """
     issues: list[Issue] = []
     for token in doc.tokens:
@@ -171,7 +174,8 @@ def validate_slots(doc: Document,
             issues.append(Issue(
                 0, f"{token.cdli_id}: SEGM does not parse: {err}"))
             continue
-        labels = xpos_labels(token.xpos)
+        labels = [label for label in xpos_labels(token.xpos)
+                  if label != LABEL_WITHOUT_A_SEGMENT]
         if len(units) != len(labels):
             issues.append(Issue(
                 0, f"{token.cdli_id}: SEGM {token.segm!r} has "

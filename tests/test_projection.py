@@ -1,6 +1,6 @@
 import unittest
 
-from inception_bridge.projection import feats_of, lemma_of, upos_of
+from inception_bridge.projection import feats_of, lemma_of, pos_tag_of, upos_of
 
 
 class UposTests(unittest.TestCase):
@@ -16,6 +16,12 @@ class UposTests(unittest.TestCase):
     def test_unannotated_and_unmapped(self):
         self.assertEqual(upos_of("_"), "_")
         self.assertEqual(upos_of("NF.PT"), "X")
+
+    def test_pos_tag_of_the_templatic_string(self):
+        self.assertEqual(pos_tag_of("FIN.L1.3-SG-NH-P.V.3-SG-A.SUB"), "V")
+        self.assertEqual(pos_tag_of("NF.V.PT"), "V")
+        self.assertEqual(pos_tag_of("PN.GEN.TERM"), "PN")
+        self.assertEqual(pos_tag_of("_"), "_")
 
 
 class FeatsTests(unittest.TestCase):
