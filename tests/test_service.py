@@ -177,6 +177,17 @@ class AnnotateFlowTests(unittest.TestCase):
         self.assertEqual(result.http_status, 404)
         self.assertEqual(result.payload["code"], "unknown_user")
 
+    def test_account_not_yet_made_in_inception_is_an_unknown_user(self):
+        self.inception.unknown_users.add("epp-inception")
+        result = self.service.annotate("P100065", "epp")
+        self.assertEqual(result.http_status, 404, result.payload)
+        self.assertEqual(result.payload["code"], "unknown_user")
+        self.assertEqual(self.inception.documents[1], [])
+        self.inception.unknown_users.discard("epp-inception")
+        again = self.service.annotate("P100065", "epp")
+        self.assertEqual(again.http_status, 201, again.payload)
+        self.assertEqual(again.payload["status"], "imported")
+
     def test_explicit_inception_user_wins_over_mapping(self):
         # framework passes the users-table value; no tsv entry needed
         result = self.service.annotate("P100065", "stranger",
@@ -222,6 +233,20 @@ class AnnotateFlowTests(unittest.TestCase):
         result = self.service.annotate(f"P{numeric}", "epp")
         self.assertEqual(result.http_status, 422)
         self.assertEqual(result.payload["code"], "unsupported_language")
+
+    def test_the_atf_language_counts_only_without_a_catalogue_language(self):
+        self.cdli.atf[209904] = self.cdli.atf[209904].replace(
+            "#atf: lang", "#atf: lang sux\n#was:", 1) \
+            if "#atf: lang" in self.cdli.atf[209904] \
+            else "#atf: lang sux\n" + self.cdli.atf[209904]
+        self.cdli.languages[209904] = [{"language": "Hittite",
+                                        "inline_code": "hit"}]
+        result = self.service.annotate("P209904", "epp")
+        self.assertEqual(result.http_status, 422, result.payload)
+        self.assertEqual(result.payload["code"], "unsupported_language")
+        self.cdli.languages[209904] = []
+        result = self.service.annotate("P209904", "epp")
+        self.assertEqual(result.http_status, 201, result.payload)
 
     def test_conversion_failure_reports_lines(self):
         numeric = next(iter(self.cdli.languages))

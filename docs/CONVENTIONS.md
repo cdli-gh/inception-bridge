@@ -158,7 +158,18 @@ by field:
 - A text is sent for one pass (`POST /annotate` with `pass`), into the
   project `routing_of_the_passes` names for its language, written in
   parts (docs/LAYERS.md). A text is open in one pass at a time:
-  `open_in_another_pass` until its export is submitted.
+  `open_in_another_pass` until its export is delivered or held back
+  (parked).
+- A new click for a pass whose work was delivered or held back gives a
+  fresh copy: the finished document is removed from the project and
+  the text is imported again as it is on CDLI now. A delivery or hold
+  belongs to the document it came from, so the fresh copy is open.
+- `GET /texts/{p_number}` gives, for each project, `held` when the work
+  begun at the last import was held back: `code`, the first lines of
+  the report, `held_at`, `finished_by`. The site shows it on the
+  artifact page.
+- The language comes from the catalogue; the `#atf: lang` line counts
+  only for a text whose catalogue names no language.
 - Only the fields of the pass are read back (`passes.py`). A change in
   another field is left out and listed in the provenance
   (`changes_left_out_of_the_pass`). The quantities pass reads back
@@ -178,9 +189,19 @@ by field:
   bridge exports that person's work, with several it waits for the
   curation. A message of the topic ANNOTATION_STATE (`annotationState`,
   `annotationUser`) counts as the state `ANNOTATOR_FINISHED`, a
-  trigger only where `webhook_triggers` names it. The field names come
-  from INCEpTION's own classes; a real message was not seen yet,
-  because a state set through the remote API sends none.
+  trigger only where `webhook_triggers` names it. Seen on 42.2 (29 Nov
+  2026): an annotator's "Finish document" sends ANNOTATION_STATE only,
+  and no DOCUMENT_STATE `ANNOTATION_FINISHED` follows, so with one
+  annotator per text the trigger is `ANNOTATOR_FINISHED`. A state set
+  through the remote API sends no message.
+- Accounts: `POST /people/{inception_user}/roles` with
+  `{"roles": [...]}` (any of annotator, curator, manager) brings every
+  project of the routing tables in line: curator and manager are
+  granted or removed on all of them, annotator is only removed (it is
+  granted text by text at the first click). The site sends it when an
+  account changes. The bridge's own account is refused (409); an
+  account INCEpTION does not know answers 404 `unknown_user`.
+- The webhook token is written `token=<hidden>` in the request log.
 
 ## SEGM unit segmentation (normative for the slot check and cf/gw/sense)
 

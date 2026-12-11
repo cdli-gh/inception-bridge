@@ -30,6 +30,10 @@ def urllib_transport(method: str, url: str, headers: dict[str, str],
 class TransportError(Exception):
     """Network-level failure or an unexpected status from a backend."""
 
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
 
 def multipart(fields: dict[str, str],
               files: dict[str, tuple[str, bytes]]) -> tuple[bytes, str]:

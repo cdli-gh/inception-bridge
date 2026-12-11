@@ -2,13 +2,14 @@
 
 import http.client
 import json
+import logging
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 
 from inception_bridge.export_service import ExportService
-from inception_bridge.server import make_server
+from inception_bridge.server import BridgeHandler, make_server
 from inception_bridge.submitter import DirectorySubmitter
 
 from test_service import make_service
@@ -88,6 +89,39 @@ class ServerTests(unittest.TestCase):
                                        {"nope": True})
         self.assertEqual(status, 400)
         self.assertEqual(payload["code"], "bad_request")
+
+    def test_roles_of_a_person_from_the_site(self):
+        status, payload = self.request(
+            "POST", "/people/rita/roles", {"roles": ["curator"]})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["inception_user"], "rita")
+        self.assertTrue(all(change["granted"] == ["CURATOR"]
+                            for change in payload["changes"]))
+
+    def test_roles_of_a_person_need_a_list(self):
+        status, payload = self.request(
+            "POST", "/people/rita/roles", {"roles": "curator"})
+        self.assertEqual(status, 400)
+
+    def test_roles_of_a_person_need_the_key(self):
+        status, _ = self.request("POST", "/people/rita/roles",
+                                 {"roles": []}, api_key="wrong")
+        self.assertEqual(status, 401)
+
+    def test_the_webhook_token_stays_out_of_the_log(self):
+        handler = object.__new__(BridgeHandler)
+        handler.client_address = ("127.0.0.1", 0)
+        level_disabled_by_other_tests = logging.root.manager.disable
+        logging.disable(logging.NOTSET)
+        try:
+            with self.assertLogs("bridge.server", level="INFO") as logs:
+                handler.log_message('"%s" %s %s',
+                                    "POST /webhook?token=hook-token "
+                                    "HTTP/1.1", "200", "-")
+        finally:
+            logging.disable(level_disabled_by_other_tests)
+        self.assertIn("token=<hidden>", logs.output[0])
+        self.assertNotIn("hook-token", logs.output[0])
 
     def test_unknown_endpoint(self):
         status, payload = self.request("GET", "/nope")

@@ -38,6 +38,8 @@ class FakeInception:
         self.curated: dict[int, bytes] = {}
         self.annotations: dict[int, bytes] = {}
         self.annotators: dict[int, list[dict]] = {}
+        self.unknown_users: set[str] = set()
+        self.deleted_documents: list[int] = []
 
     def __call__(self, method, url, headers, body):
         self.calls.append(f"{method} {url}")
@@ -63,6 +65,14 @@ class FakeInception:
             if did not in self.annotations:
                 return 404, b"no annotation"
             return 200, self.annotations[did]
+        match = re.fullmatch(r"/projects/(\d+)/documents/(\d+)", path)
+        if match and method == "DELETE":
+            pid, did = int(match.group(1)), int(match.group(2))
+            self.documents[pid] = [document for document in
+                                   self.documents[pid]
+                                   if document["id"] != did]
+            self.deleted_documents.append(did)
+            return 200, aero_envelope(None)
         match = re.fullmatch(r"/projects/(\d+)/documents", path)
         if match:
             pid = int(match.group(1))
@@ -85,11 +95,22 @@ class FakeInception:
         if match and method == "GET":
             return 200, aero_envelope(self.permissions[int(match.group(1))])
         match = re.fullmatch(r"/projects/(\d+)/permissions/([^/]+)", path)
-        if match and method == "POST":
+        if match and method in ("POST", "DELETE"):
             pid, user = int(match.group(1)), match.group(2)
-            entry = {"user": user, "roles": ["ANNOTATOR"]}
-            self.permissions[pid].append(entry)
-            return 201, aero_envelope([entry])
+            role = re.search(r"roles=([A-Z_]+)", url)
+            role = role.group(1) if role else "ANNOTATOR"
+            if user in self.unknown_users:
+                return 404, b'{"messages": [{"level": "ERROR"}]}'
+            if method == "POST":
+                entry = {"user": user, "role": role}
+                self.permissions[pid].append(entry)
+                return 201, aero_envelope([entry])
+            self.permissions[pid] = [
+                entry for entry in self.permissions[pid]
+                if not (entry.get("user") == user
+                        and role in [entry.get("role"),
+                                     *entry.get("roles", [])])]
+            return 200, aero_envelope([])
         return 404, b"{}"
 
 

@@ -4,6 +4,9 @@
                              "pass": "words"} (pass is optional)
     GET  /texts/{p_number}  ledger status for the CDLI-side button
     POST /webhook           INCEpTION DOCUMENT_STATE notifications
+    POST /people/{inception_user}/roles
+                            {"roles": ["annotator", ...]}: the project
+                            roles the person's CDLI account gives now
     GET  /submissions       export-path monitoring (?status=parked)
     GET  /health
 
@@ -20,18 +23,23 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .aero import AeroClient
 from .cdli_api import CdliClient
 from .config import BridgeConfig, build_submitter, load_config
 from .export_service import ExportService
 from .ledger import Ledger
+from .project_roles import (bring_the_roles_in_line,
+                            bring_the_roles_in_line_once_the_account_exists)
 from .service import BridgeService, Result
 
 log = logging.getLogger("bridge.server")
+
+TOKEN_IN_AN_ADDRESS = re.compile(r"([?&]token=)[^&\s]+")
 
 MAX_BODY = 64 * 1024
 
@@ -131,6 +139,24 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._send(Result.error(401, "unauthorized", "bad API key"))
             return
+        if path.startswith("/people/") and path.endswith("/roles"):
+            inception_user = unquote(
+                path[len("/people/"):-len("/roles")]).strip("/")
+            data = self._read_json()
+            if not inception_user or data is None \
+                    or not isinstance(data.get("roles"), list):
+                self._send(Result.error(
+                    400, "bad_request",
+                    'expected JSON body {"roles": [...]}'))
+                return
+            bring_the_roles = (
+                bring_the_roles_in_line_once_the_account_exists
+                if data.get("account_may_be_new") is True
+                else bring_the_roles_in_line)
+            self._send(bring_the_roles(
+                self.service.aero, self.service.config, inception_user,
+                data["roles"]))
+            return
         if path != "/annotate":
             self._send(Result.error(404, "not_found", "unknown endpoint"))
             return
@@ -148,7 +174,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
             str(annotation_pass) if annotation_pass else None))
 
     def log_message(self, fmt: str, *args) -> None:
-        log.info("%s " + fmt, self.address_string(), *args)
+        log.info("%s " + fmt, self.address_string(),
+                 *(TOKEN_IN_AN_ADDRESS.sub(r"\1<hidden>", str(arg))
+                   for arg in args))
 
 
 def make_server(config: BridgeConfig,

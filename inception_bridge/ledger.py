@@ -171,16 +171,23 @@ class Ledger:
         return self._to_record(row) if row else None
 
     def is_still_open(self, record: ImportRecord) -> bool:
-        """True while the import has not been submitted since it was
-        made: the text is still being worked on in that project."""
+        """True while the work begun at the import has been neither
+        delivered nor held back: the text is still being worked on in
+        that project."""
+        return self.submission_since_the_import(record) is None
+
+    def submission_since_the_import(self, record: ImportRecord
+                                    ) -> SubmissionRecord | None:
+        """The latest delivery or hold of the work begun at the
+        import: of its document, made since the import."""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT 1 FROM submissions WHERE p_number = ?"
-                " AND project = ? AND status = 'submitted'"
-                " AND created_at >= ? LIMIT 1",
-                (record.p_number, record.project,
+                "SELECT * FROM submissions WHERE p_number = ?"
+                " AND project = ? AND document_id = ? AND created_at >= ?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (record.p_number, record.project, record.document_id,
                  record.imported_at)).fetchone()
-        return row is None
+        return self._to_submission(row) if row else None
 
     def imports_of(self, p_number: str) -> list[ImportRecord]:
         """Every import of a text, one per project, latest first."""

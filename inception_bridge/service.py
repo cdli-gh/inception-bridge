@@ -10,12 +10,13 @@ code, so the CDLI-side button (Phase 3) can show precise messages.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from dataclasses import dataclass, field
 
 from . import (atf_skeleton, cdli_conll, formats, roles_and_frames,
                webanno_tsv)
-from .aero import AeroClient
+from .aero import AccountUnknownToInception, AeroClient
 from .cdli_api import (ArtifactNotFound, CdliClient, NoAnnotation,
                        NoInscription, atf_language, languages_of,
                        normalize_p)
@@ -141,6 +142,14 @@ class BridgeService:
         try:
             return self._annotate(canonical, numeric, cdli_user,
                                   inception_user, annotation_pass)
+        except AccountUnknownToInception as err:
+            log.info("INCEpTION has no account %s yet, for %s",
+                     inception_user, canonical)
+            return Result.error(
+                404, "unknown_user",
+                f"INCEpTION has no account {inception_user!r} yet; it is "
+                "made at the first sign-in to INCEpTION with CDLI",
+                detail=str(err))
         except TransportError as err:
             log.error("backend failure for %s: %s", canonical, err)
             return Result.error(
@@ -159,7 +168,7 @@ class BridgeService:
                                 f"{canonical} does not exist")
 
         project_name, matched = self.route(metadata, annotation_pass)
-        if project_name is None:
+        if project_name is None and not languages_of(metadata):
             # no catalogue languages row; the ATF protocol line rules
             try:
                 code = atf_language(self.cdli.atf(numeric))
@@ -201,6 +210,16 @@ class BridgeService:
                 log.warning("ledger has %s in %s but the project is "
                             "gone; re-importing", canonical,
                             existing.project)
+            elif not self.ledger.is_still_open(existing):
+                # the work begun there was delivered or held back: a
+                # fresh copy of the text as it is on CDLI now replaces
+                # the finished document
+                self.aero.delete_document(project["id"],
+                                          existing.document_id)
+                log.info("%s in %s was delivered or held back since its "
+                         "import; document %s gives way to a fresh copy",
+                         canonical, existing.project,
+                         existing.document_id)
             else:
                 self.aero.ensure_annotator(project["id"], inception_user)
                 return Result(200, {
@@ -339,7 +358,24 @@ class BridgeService:
                 {"project": one.project,
                  "pass": one.annotation_pass,
                  "still_open": self.ledger.is_still_open(one),
+                 "held": self._hold_of(one),
                  "document_id": one.document_id,
                  "imported_at": one.imported_at,
                  "cdli_user": one.cdli_user}
                 for one in records]})
+
+    def _hold_of(self, record: ImportRecord) -> dict | None:
+        """Why the work begun at the import was held back, if it was."""
+        submission = self.ledger.submission_since_the_import(record)
+        if submission is None or submission.status != "parked":
+            return None
+        detail = json.loads(submission.detail or "{}")
+        annotators = (detail.get("provenance") or {}).get("annotators") or []
+        return {
+            "code": detail.get("code"),
+            "report": list(detail.get("report") or [])[:5],
+            "held_at": submission.created_at,
+            "finished_by": [annotator.get("cdli_user")
+                            or annotator.get("inception_user")
+                            for annotator in annotators],
+        }

@@ -13,12 +13,18 @@ import base64
 import json
 import logging
 from typing import Callable
+from urllib.parse import quote
 
 from .transport import TransportError, multipart, urllib_transport
 
 log = logging.getLogger("bridge.aero")
 
 Transport = Callable[[str, str, dict, bytes | None], tuple[int, bytes]]
+
+
+class AccountUnknownToInception(TransportError):
+    """INCEpTION has no account of that name. With the sign-in through
+    CDLI, the account is made at the person's first sign-in."""
 
 
 class AeroClient:
@@ -47,7 +53,7 @@ class AeroClient:
         if status not in ok:
             raise TransportError(
                 f"INCEpTION {method} {path} returned {status}: "
-                f"{payload[:500]!r}")
+                f"{payload[:500]!r}", status=status)
         if not payload:
             return None
         envelope = json.loads(payload.decode("utf-8"))
@@ -85,6 +91,13 @@ class AeroClient:
             if document.get("name") == name:
                 return document
         return None
+
+    def delete_document(self, project_id, document_id) -> None:
+        self._request(
+            "DELETE", f"/projects/{project_id}/documents/{document_id}",
+            ok=(200, 204, 404))
+        log.info("removed document %s from project %s",
+                 document_id, project_id)
 
     def import_document(self, project_id, name: str, content: str,
                         fmt: str = "conllu") -> dict:
@@ -150,13 +163,52 @@ class AeroClient:
             if subject == username and any(
                     str(r).upper().endswith("ANNOTATOR") for r in roles):
                 return
-        self._request(
-            "POST",
-            f"/projects/{project_id}/permissions/{username}"
-            "?roles=ANNOTATOR",
-            body=b"", ok=(200, 201, 204))
+        try:
+            self._request(
+                "POST",
+                f"/projects/{project_id}/permissions/{username}"
+                "?roles=ANNOTATOR",
+                body=b"", ok=(200, 201, 204))
+        except TransportError as err:
+            # the project was listed just above, so a 404 is the account
+            if err.status == 404:
+                raise AccountUnknownToInception(
+                    f"INCEpTION has no account {username!r}",
+                    status=404) from err
+            raise
         log.info("granted ANNOTATOR on project %s to %s",
                  project_id, username)
+
+    def roles_of(self, project_id, username: str) -> set[str]:
+        """The project roles username holds, as INCEpTION names them."""
+        held: set[str] = set()
+        for entry in self.list_permissions(project_id):
+            if (entry.get("user") or entry.get("subject")) != username:
+                continue
+            roles = list(entry.get("permissions")
+                         or entry.get("roles") or [])
+            if entry.get("role"):
+                roles.append(entry["role"])
+            held.update(str(role).upper() for role in roles)
+        return held
+
+    def grant(self, project_id, username: str, role: str) -> None:
+        self._request(
+            "POST",
+            f"/projects/{project_id}/permissions/{quote(username)}"
+            f"?roles={role}",
+            body=b"", ok=(200, 201, 204))
+        log.info("granted %s on project %s to %s",
+                 role, project_id, username)
+
+    def revoke(self, project_id, username: str, role: str) -> None:
+        self._request(
+            "DELETE",
+            f"/projects/{project_id}/permissions/{quote(username)}"
+            f"?roles={role}",
+            ok=(200, 204))
+        log.info("removed %s on project %s from %s",
+                 role, project_id, username)
 
     # -- links -------------------------------------------------------
 
